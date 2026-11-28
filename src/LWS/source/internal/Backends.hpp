@@ -9,6 +9,7 @@
 #include <LWS/WindowTypes.hpp>
 
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -127,6 +128,7 @@ namespace LWS
             virtual void setParent(IWindowBackend* parent) = 0;
             [[nodiscard]] virtual Result reparent(IWindowBackend&) { return Result::NotSupported; }
             [[nodiscard]] virtual Result enableDragAndDrop(bool enable) = 0;
+            [[nodiscard]] virtual Result beginFileDrag(const std::filesystem::path&, const BitmapBuffer*, Point) = 0;
             [[nodiscard]] virtual Result presentBitmap(const BitmapBuffer&) { return Result::NotSupported; }
             [[nodiscard]] virtual Handle getHandle() const = 0;
             [[nodiscard]] virtual BackendId backend() const = 0;

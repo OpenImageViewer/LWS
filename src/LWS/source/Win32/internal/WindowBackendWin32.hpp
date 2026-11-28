@@ -79,6 +79,7 @@ namespace LWS
         void setCursor(std::shared_ptr<internal::ICursorBackend> cursor) override;
         void setParent(internal::IWindowBackend* parent) override;
         Result enableDragAndDrop(bool enable) override;
+        Result beginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview, Point hotspot) override;
         Handle getHandle() const override;
         BackendId backend() const override;
         uintptr_t getCurrentMonitorHandle() const override;
@@ -185,6 +186,7 @@ namespace LWS
         bool fClassRegistered = false;
         Point fLastMousePos = {};
         bool fDndEnabled = false;
+        bool fFileDragActive{};
         std::shared_ptr<internal::ICursorBackend> fCursor;
         std::shared_ptr<internal::DragAndDropTarget> fDragAndDrop;
         internal::MonitorInfo& fMonitors;

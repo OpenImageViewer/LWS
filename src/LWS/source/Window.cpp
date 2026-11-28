@@ -3,6 +3,7 @@
 #include "internal/ListenerState.hpp"
 #include "internal/PlatformBackend.hpp"
 #include "internal/WindowBackendAccess.hpp"
+#include "internal/BitmapValidation.hpp"
 
 #include <LWS/source/internal/Backends.hpp>
 
@@ -789,6 +790,22 @@ namespace LWS
         if (result == Result::Success)
             impl_->config.dragAndDropEnabled = enable;
         return result;
+    }
+
+    Result Window::BeginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview, Point hotspot)
+    {
+        if (!IsCreated())
+            return Result::InvalidState;
+        if (path.empty())
+            return Result::InvalidArgument;
+        if (preview != nullptr)
+        {
+            const auto layout = internal::validateBitmapBuffer(*preview);
+            if (!layout || hotspot.x < 0 || hotspot.y < 0 ||
+                static_cast<uint32_t>(hotspot.x) >= preview->width || static_cast<uint32_t>(hotspot.y) >= preview->height)
+                return Result::InvalidArgument;
+        }
+        return impl_->backend->beginFileDrag(path, preview, hotspot);
     }
 
     bool Window::IsMouseInClientRect() const

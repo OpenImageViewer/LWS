@@ -60,41 +60,55 @@ namespace LWS::internal
         return static_cast<ULONG>(ref_count);
     }
 
-    HRESULT DragAndDropTarget::DragEnter(IDataObject*, DWORD, POINTL, DWORD* pdwEffect)
+    HRESULT DragAndDropTarget::DragEnter(IDataObject* data, DWORD, POINTL point, DWORD* pdwEffect)
     {
         if (pdwEffect != nullptr)
         {
-            *pdwEffect &= DROPEFFECT_COPY;
+            *pdwEffect = fVisualOnly || !fCallback ? DROPEFFECT_NONE : (*pdwEffect & DROPEFFECT_COPY);
         }
-
+        if (fDragImageHelper)
+        {
+            POINT screen{point.x, point.y};
+            return fDragImageHelper->DragEnter(fHwnd, data, &screen, DROPEFFECT_NONE);
+        }
         return S_OK;
     }
 
-    HRESULT DragAndDropTarget::DragOver(DWORD, POINTL, DWORD* pdwEffect)
+    HRESULT DragAndDropTarget::DragOver(DWORD, POINTL point, DWORD* pdwEffect)
     {
         if (pdwEffect != nullptr)
         {
-            *pdwEffect &= DROPEFFECT_COPY;
+            *pdwEffect = fVisualOnly || !fCallback ? DROPEFFECT_NONE : (*pdwEffect & DROPEFFECT_COPY);
         }
-
+        if (fDragImageHelper)
+        {
+            POINT screen{point.x, point.y};
+            return fDragImageHelper->DragOver(&screen, DROPEFFECT_NONE);
+        }
         return S_OK;
     }
 
     HRESULT DragAndDropTarget::DragLeave()
     {
-        return S_OK;
+        return fDragImageHelper ? fDragImageHelper->DragLeave() : S_OK;
     }
 
-    HRESULT DragAndDropTarget::Drop(IDataObject* pdto, DWORD, POINTL, DWORD* pdwEffect)
+    HRESULT DragAndDropTarget::Drop(IDataObject* pdto, DWORD, POINTL point, DWORD* pdwEffect)
     {
         // A file callback can destroy its window and revoke this target. Retain the COM object until Drop returns.
         AddRef();
         const auto release = [](DragAndDropTarget* target) { target->Release(); };
         const std::unique_ptr<DragAndDropTarget, decltype(release)> retained(this, release);
-        openFilesFromDataObject(pdto);
+        if (fDragImageHelper)
+        {
+            POINT screen{point.x, point.y};
+            fDragImageHelper->Drop(pdto, &screen, DROPEFFECT_NONE);
+        }
+        if (!fVisualOnly)
+            openFilesFromDataObject(pdto);
         if (pdwEffect != nullptr)
         {
-            *pdwEffect &= DROPEFFECT_COPY;
+            *pdwEffect = fVisualOnly || !fCallback ? DROPEFFECT_NONE : (*pdwEffect & DROPEFFECT_COPY);
         }
 
         return S_OK;

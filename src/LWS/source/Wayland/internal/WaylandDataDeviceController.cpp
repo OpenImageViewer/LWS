@@ -5,7 +5,9 @@
     #include "PlatformState.hpp"
     #include "UriList.hpp"
     #include "PipeReceive.hpp"
+    #include "MappedShmBuffer.hpp"
 
+    #include <LWS/source/internal/BitmapValidation.hpp>
     #include <LWS/source/Wayland/internal/WindowBackendWayland.hpp>
 
     #include <algorithm>
@@ -13,15 +15,194 @@
     #include <cstring>
     #include <fcntl.h>
     #include <poll.h>
+    #include <limits>
+    #include <memory>
     #include <utility>
     #include <unistd.h>
     #include <vector>
 
 namespace LWS::internal
 {
+    struct WaylandDataDeviceController::FileDragSource
+    {
+        struct Transfer
+        {
+            Transfer(int descriptor, std::string value) : fd(descriptor), data(std::move(value)) {}
+            FileDescriptor fd;
+            std::string data;
+            size_t offset = 0;
+        };
+        WaylandDataDeviceController* owner{};
+        WindowBackendWayland* origin{};
+        wl_data_source* source{};
+        wl_surface* iconSurface{};
+        std::unique_ptr<MappedShmBuffer> iconBuffer;
+        std::vector<Transfer> transfers;
+        bool sourceFinished = false;
+        bool bufferReleased = false;
+        bool hasIcon = false;
+        bool iconDetached = false;
+
+        ~FileDragSource()
+        {
+            if (source) wl_data_source_destroy(source);
+            if (iconSurface) wl_surface_destroy(iconSurface);
+        }
+        static void target(void*, wl_data_source*, const char*) {}
+        static void send(void* data, wl_data_source*, const char*, int32_t fd)
+        {
+            auto& drag = *static_cast<FileDragSource*>(data);
+            const int flags = fcntl(fd, F_GETFL);
+            if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0)
+            {
+                close(fd);
+                return;
+            }
+            drag.transfers.emplace_back(fd, drag.uriList);
+        }
+        static void cancelled(void* data, wl_data_source*)
+        {
+            auto& drag = *static_cast<FileDragSource*>(data);
+            drag.sourceFinished = true;
+            drag.owner->finishFileDragSource();
+        }
+        static void dropped(void*, wl_data_source*) {}
+        static void finished(void* data, wl_data_source*) { cancelled(data, nullptr); }
+        static void action(void*, wl_data_source*, uint32_t) {}
+        static void released(void* data, wl_buffer*)
+        {
+            auto& drag = *static_cast<FileDragSource*>(data);
+            drag.bufferReleased = true;
+            drag.owner->finishFileDragSource();
+        }
+        std::string uriList;
+    };
+
     WaylandDataDeviceController::WaylandDataDeviceController(WaylandPlatformState& platform)
         : fPlatform(platform), fClipboard(platform)
     {
+    }
+    WaylandDataDeviceController::~WaylandDataDeviceController() = default;
+
+    Result WaylandDataDeviceController::beginFileDrag(WindowBackendWayland& window,
+                                                       const std::filesystem::path& path,
+                                                       const BitmapBuffer* preview, Point hotspot)
+    {
+        if (!fDataDevice || !fDataDeviceManager || !fPlatform.pointerButtonSerial() || !window.fClientPointerButtons)
+            return Result::InvalidState;
+        if (fFileDragSource)
+            return Result::InvalidState;
+
+        auto drag = std::make_unique<FileDragSource>();
+        drag->owner = this;
+        drag->origin = &window;
+        auto uriList = fileUriListFromPath(path);
+        if (!uriList)
+            return Result::InvalidArgument;
+        drag->uriList = std::move(*uriList);
+
+        if (preview)
+        {
+            const auto layout = validateBitmapBuffer(*preview);
+            if (!layout || preview->width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+                preview->height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) || hotspot.x < 0 ||
+                hotspot.y < 0 || static_cast<uint32_t>(hotspot.x) >= preview->width ||
+                static_cast<uint32_t>(hotspot.y) >= preview->height)
+                return Result::InvalidArgument;
+            drag->iconSurface = wl_compositor_create_surface(fPlatform.compositor());
+            drag->iconBuffer = std::make_unique<MappedShmBuffer>();
+            if (!drag->iconSurface || !drag->iconBuffer->create(fPlatform.sharedMemory(), preview->width, preview->height))
+                return Result::Failure;
+            auto* destination = static_cast<uint8_t*>(drag->iconBuffer->mapping);
+            const auto* source = reinterpret_cast<const uint8_t*>(preview->pixels.data());
+            for (uint32_t y = 0; y < preview->height; ++y)
+            {
+                const uint32_t sourceY = preview->rowOrder == BitmapRowOrder::TopDown ? y : preview->height - y - 1;
+                const auto* sourceRow = source + static_cast<size_t>(sourceY) * layout->rowPitch;
+                auto* destinationRow = destination + static_cast<size_t>(y) * preview->width * 4;
+                for (uint32_t x = 0; x < preview->width; ++x)
+                {
+                    const auto offset = static_cast<size_t>(x) * layout->bytesPerPixel;
+                    const uint8_t alpha = layout->bytesPerPixel == 3 ? 255 : sourceRow[offset + 3];
+                    for (size_t channel = 0; channel < 3; ++channel)
+                    {
+                        uint8_t value = sourceRow[offset + channel];
+                        if (preview->format != BitmapPixelFormat::Bgra8Premultiplied)
+                            value = static_cast<uint8_t>((static_cast<unsigned>(value) * alpha + 127) / 255);
+                        destinationRow[x * 4 + channel] = value;
+                    }
+                    destinationRow[x * 4 + 3] = alpha;
+                }
+            }
+            static constexpr wl_buffer_listener bufferListener{.release = FileDragSource::released};
+            wl_buffer_add_listener(drag->iconBuffer->buffer, &bufferListener, drag.get());
+            if (wl_surface_get_version(drag->iconSurface) >= WL_SURFACE_OFFSET_SINCE_VERSION)
+                wl_surface_offset(drag->iconSurface, -hotspot.x, -hotspot.y);
+            wl_surface_attach(drag->iconSurface, drag->iconBuffer->buffer,
+                              wl_surface_get_version(drag->iconSurface) < WL_SURFACE_OFFSET_SINCE_VERSION ? -hotspot.x : 0,
+                              wl_surface_get_version(drag->iconSurface) < WL_SURFACE_OFFSET_SINCE_VERSION ? -hotspot.y : 0);
+            wl_surface_commit(drag->iconSurface);
+            drag->hasIcon = true;
+        }
+
+        drag->source = wl_data_device_manager_create_data_source(fDataDeviceManager);
+        if (!drag->source)
+            return Result::Failure;
+        static constexpr wl_data_source_listener sourceListener{FileDragSource::target, FileDragSource::send,
+            FileDragSource::cancelled, FileDragSource::dropped, FileDragSource::finished, FileDragSource::action};
+        wl_data_source_add_listener(drag->source, &sourceListener, drag.get());
+        wl_data_source_offer(drag->source, "text/uri-list");
+        if (wl_data_source_get_version(drag->source) >= WL_DATA_SOURCE_SET_ACTIONS_SINCE_VERSION)
+            wl_data_source_set_actions(drag->source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+        auto* source = drag->source;
+        auto* icon = drag->iconSurface;
+        fFileDragSource = std::move(drag);
+        wl_data_device_start_drag(fDataDevice, source, static_cast<wl_surface*>(window.surface()), icon,
+                                  fPlatform.pointerButtonSerial());
+        wl_display_flush(fPlatform.display());
+        return Result::Success;
+    }
+
+    void WaylandDataDeviceController::appendPollDescriptors(std::vector<pollfd>& descriptors) const
+    {
+        if (fFileDragSource)
+            for (const auto& transfer : fFileDragSource->transfers)
+                descriptors.push_back({.fd = transfer.fd.get(), .events = POLLOUT, .revents = 0});
+    }
+
+    void WaylandDataDeviceController::processFileDragSends()
+    {
+        if (!fFileDragSource)
+            return;
+        auto& transfers = fFileDragSource->transfers;
+        for (auto it = transfers.begin(); it != transfers.end();)
+        {
+            const auto count = writePipe(it->fd.get(), it->data.data() + it->offset, it->data.size() - it->offset);
+            if (count > 0)
+                it->offset += static_cast<size_t>(count);
+            if (it->offset == it->data.size() || (count < 0 && errno != EAGAIN && errno != EINTR))
+                it = transfers.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    void WaylandDataDeviceController::finishFileDragSource()
+    {
+        if (!fFileDragSource || !fFileDragSource->sourceFinished)
+            return;
+        if (fFileDragSource->source)
+        {
+            wl_data_source_destroy(std::exchange(fFileDragSource->source, nullptr));
+        }
+        if (fFileDragSource->hasIcon && !fFileDragSource->iconDetached)
+        {
+            wl_surface_attach(fFileDragSource->iconSurface, nullptr, 0, 0);
+            wl_surface_commit(fFileDragSource->iconSurface);
+            fFileDragSource->iconDetached = true;
+        }
+        if (!fFileDragSource->hasIcon || fFileDragSource->bufferReleased)
+            fFileDragSource.reset();
     }
 
     void WaylandDataDeviceController::bindManager(wl_registry* registry, uint32_t name, uint32_t version)
@@ -192,6 +373,11 @@ namespace LWS::internal
     void WaylandDataDeviceController::releaseDataDevice()
     {
         fClipboard.reset();
+        if (fFileDragSource)
+        {
+            fFileDragSource->sourceFinished = true;
+            finishFileDragSource();
+        }
         clearDragOffer();
         clearDropTransfer();
         if (fPendingDataOffer != nullptr)
@@ -225,6 +411,7 @@ namespace LWS::internal
 
     void WaylandDataDeviceController::processEvents(short events)
     {
+        processFileDragSends();
         constexpr size_t MaxDropDataSize = 1024 * 1024;
         constexpr size_t MaxReadPerDispatch = 64 * 1024;
         if (fDropDescriptor < 0 || (events & (POLLIN | POLLHUP | POLLERR)) == 0)
@@ -261,6 +448,11 @@ namespace LWS::internal
 
     void WaylandDataDeviceController::windowRemoved(WindowBackendWayland& window)
     {
+        if (fFileDragSource && fFileDragSource->origin == &window)
+        {
+            fFileDragSource->sourceFinished = true;
+            finishFileDragSource();
+        }
         if (fDragWindow == &window)
             clearDragOffer();
         if (fTransferWindow == &window)

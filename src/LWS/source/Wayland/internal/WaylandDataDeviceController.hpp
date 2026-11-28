@@ -5,7 +5,15 @@
     #include "WaylandTextClipboard.hpp"
 
     #include <cstdint>
+    #include <filesystem>
+    #include <memory>
+    #include <poll.h>
     #include <string>
+    #include <vector>
+
+    #include <LWS/Bitmap.hpp>
+    #include <LWS/Result.hpp>
+    #include <LWS/WindowTypes.hpp>
 
     #include <wayland-client.h>
 
@@ -23,12 +31,16 @@ namespace LWS::internal
       public:
 
         explicit WaylandDataDeviceController(WaylandPlatformState& platform);
+        ~WaylandDataDeviceController();
 
         void bindManager(wl_registry* registry, uint32_t name, uint32_t version);
         void setSeat(wl_seat* seat);
         [[nodiscard]] bool supported() const { return fDataDevice != nullptr; }
         [[nodiscard]] WaylandTextClipboard& clipboard() { return fClipboard; }
         [[nodiscard]] int pollDescriptor() const { return fDropDescriptor; }
+        [[nodiscard]] Result beginFileDrag(WindowBackendWayland& window, const std::filesystem::path& path,
+                                           const BitmapBuffer* preview, Point hotspot);
+        void appendPollDescriptors(std::vector<pollfd>& descriptors) const;
         void processEvents(short events);
         void windowRemoved(WindowBackendWayland& window);
         void reset();
@@ -50,6 +62,10 @@ namespace LWS::internal
         void releaseDataDevice();
         void clearDragOffer();
         void clearDropTransfer();
+        void processFileDragSends();
+        void finishFileDragSource();
+
+        struct FileDragSource;
 
         WaylandPlatformState& fPlatform;
         WaylandTextClipboard fClipboard;
@@ -68,6 +84,7 @@ namespace LWS::internal
         uint32_t fDragAction = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
         int fDropDescriptor = -1;
         std::string fDropData;
+        std::unique_ptr<FileDragSource> fFileDragSource;
     };
 }  // namespace LWS::internal
 

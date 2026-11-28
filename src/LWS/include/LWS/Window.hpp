@@ -9,6 +9,7 @@
 #include <LWS/WindowTypes.hpp>
 
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <optional>
 
@@ -164,6 +165,10 @@ namespace LWS
         [[nodiscard]] Result SetEraseBackground(bool erase);
         [[nodiscard]] bool IsBackgroundErasureEnabled() const;
         [[nodiscard]] Result SetDragAndDropEnabled(bool enable);
+        /// Starts an outgoing file drag. Preview pixels and hotspot are in bitmap pixels; omit the
+        /// preview to use the platform's default drag image. Returns NotSupported if unavailable.
+        [[nodiscard]] Result BeginFileDrag(const std::filesystem::path& path,
+                                           const BitmapBuffer* preview = nullptr, Point hotspot = {});
 
         [[nodiscard]] bool IsMouseInClientRect() const;
         [[nodiscard]] Point GetMousePosition() const;

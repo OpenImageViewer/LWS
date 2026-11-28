@@ -254,6 +254,13 @@ TEST_CASE("Wayland URI lists ignore unsupported entries", "[input][wayland][drag
     REQUIRE(LWS::internal::parseFileUri("FILE://LOCALHOST/tmp/a%20b") == "/tmp/a b");
     REQUIRE_FALSE(LWS::internal::parseFileUri(std::string("file:///tmp/a\0b", 15)).has_value());
 }
+
+TEST_CASE("Wayland outgoing file URIs escape paths and round-trip", "[input][wayland][drag-drop]")
+{
+    const auto uri = LWS::internal::fileUriListFromPath("/tmp/a b.txt");
+    REQUIRE(uri == "file:///tmp/a%20b.txt\r\n");
+    REQUIRE(LWS::internal::parseUriList(*uri) == std::vector<std::filesystem::path>{"/tmp/a b.txt"});
+}
 #endif
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,8 @@
 
 #include <Windows.h>
 #include <ShlObj.h>
+#include <ShlObj_core.h>
+#include <wrl/client.h>
 
 #include <filesystem>
 #include <functional>
@@ -17,6 +19,8 @@ namespace LWS::internal
         ~DragAndDropTarget();
 
         void detach();
+        void setVisualOnly(bool enabled) { fVisualOnly = enabled; }
+        void setDragImageHelper(IDropTargetHelper* helper) { fDragImageHelper = helper; }
         [[nodiscard]] HRESULT getAttachResult() const { return fAttachResult; }
 
         STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override;
@@ -35,5 +39,7 @@ namespace LWS::internal
         HWND fHwnd = nullptr;
         DragDropCallback fCallback;
         HRESULT fAttachResult = E_UNEXPECTED;
+        bool fVisualOnly{};
+        Microsoft::WRL::ComPtr<IDropTargetHelper> fDragImageHelper;
     };
 }

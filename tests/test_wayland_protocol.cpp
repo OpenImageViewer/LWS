@@ -1,5 +1,6 @@
 #if defined(LWS_TEST_WAYLAND_SERVER)
     #include <catch2/catch_test_macros.hpp>
+    #include <catch2/generators/catch_generators.hpp>
     #include <LWS/Platform.hpp>
     #include <LWS/Window.hpp>
     #ifdef LWS_TEST_UI
@@ -231,6 +232,11 @@ namespace
         std::vector<wl_resource*> dataDevices;
         wl_resource* clipboardSource{};
         uint32_t clipboardSerial{};
+        wl_resource* outgoingDragSource{};
+        wl_resource* outgoingDragOrigin{};
+        wl_resource* outgoingDragIcon{};
+        uint32_t outgoingDragSerial{};
+        unsigned outgoingDragStarts{};
         unsigned destroyedOffers{};
         unsigned offerReceives{};
         bool holdOfferReads{};
@@ -356,8 +362,16 @@ namespace
                     auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(manager));
                     auto* device = wl_resource_create(client, &wl_data_device_interface, 3, id);
                     static const struct wl_data_device_interface deviceImplementation{
-                        .start_drag = [](wl_client*, wl_resource*, wl_resource*, wl_resource*, wl_resource*,
-                                         uint32_t) {},
+                        .start_drag = [](wl_client*, wl_resource* device, wl_resource* source, wl_resource* origin,
+                                         wl_resource* icon, uint32_t serial)
+                        {
+                            auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(device));
+                            server.outgoingDragSource = source;
+                            server.outgoingDragOrigin = origin;
+                            server.outgoingDragIcon = icon;
+                            server.outgoingDragSerial = serial;
+                            ++server.outgoingDragStarts;
+                        },
                         .set_selection =
                             [](wl_client*, wl_resource* device, wl_resource* source, uint32_t serial)
                         {
@@ -1307,6 +1321,56 @@ TEST_CASE("Wayland seat capability loss and deterministic promotion use real pro
     backend->handlePointerButton(LWS::MouseButton::Left, true, {30, 42}, Role::Content, 4);
     backend->handlePointerLeave();
     REQUIRE_FALSE(decorated.IsCreated());
+}
+
+TEST_CASE("Wayland outgoing file drag exports a URI list and preview surface", "[wayland][protocol][drag-drop]")
+{
+    ProtocolServer server(false, false, true);
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    server.Settle(context);
+    LWS::Window window(context);
+    auto config = Config();
+    config.visible = true;
+    REQUIRE(window.Create(config) == LWS::Result::Success);
+    server.Settle(context);
+    const auto surface = *LWS::Wayland::GetSurface(window);
+    const uint32_t surfaceId = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(surface));
+    server.Invoke(
+        [&]
+        {
+            server.Enter(0, surfaceId, 100);
+            wl_pointer_send_button(server.seats[0]->pointers.at(0), 101, 1, 0x110, WL_POINTER_BUTTON_STATE_PRESSED);
+        });
+    server.Settle(context);
+
+    const std::array<std::byte, 16> previewPixels{};
+    const LWS::BitmapBuffer preview{previewPixels, LWS::BitmapPixelFormat::Bgra8Premultiplied,
+                                    LWS::BitmapRowOrder::TopDown, 2, 2, 8};
+    const bool withPreview = GENERATE(true, false);
+    REQUIRE(window.BeginFileDrag("/tmp/a b.txt", withPreview ? &preview : nullptr,
+                                 withPreview ? LWS::Point{1, 1} : LWS::Point{}) == LWS::Result::Success);
+    server.Settle(context);
+    REQUIRE(server.outgoingDragStarts == 1);
+    REQUIRE(server.outgoingDragOrigin == server.surfaces.at(surfaceId)->surface);
+    CHECK((server.outgoingDragIcon != nullptr) == withPreview);
+    REQUIRE(server.outgoingDragSerial == 101);
+
+    int pipeDescriptors[2];
+    REQUIRE(pipe2(pipeDescriptors, O_NONBLOCK | O_CLOEXEC) == 0);
+    server.Invoke(
+        [&]
+        {
+            wl_data_source_send_send(server.outgoingDragSource, "text/uri-list", pipeDescriptors[1]);
+        });
+    close(pipeDescriptors[1]);
+    server.Settle(context);
+    std::ignore = context.ProcessMessages();
+    std::array<char, 128> data{};
+    const auto count = read(pipeDescriptors[0], data.data(), data.size());
+    close(pipeDescriptors[0]);
+    REQUIRE(count == static_cast<ssize_t>(std::string_view("file:///tmp/a%20b.txt\r\n").size()));
+    REQUIRE(std::string_view(data.data(), static_cast<size_t>(count)) == "file:///tmp/a%20b.txt\r\n");
 }
 
 TEST_CASE("Wayland cursor selection stays local through focus and capability transitions",

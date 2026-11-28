@@ -9,7 +9,6 @@
     #include <cerrno>
     #include <fcntl.h>
     #include <memory>
-    #include <signal.h>
     #include <unistd.h>
     #include <unordered_map>
     #include <utility>
@@ -39,54 +38,6 @@ namespace LWS::internal
             return text.find('\0') == std::string_view::npos && LLUtils::StringUtility::IsValidUtf8(text);
         }
 
-        class FileDescriptor
-        {
-          public:
-
-            explicit FileDescriptor(int fd = -1) noexcept : fd_(fd) {}
-            ~FileDescriptor() { reset(); }
-            FileDescriptor(const FileDescriptor&) = delete;
-            FileDescriptor& operator=(const FileDescriptor&) = delete;
-            FileDescriptor(FileDescriptor&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
-            FileDescriptor& operator=(FileDescriptor&& other) noexcept
-            {
-                if (this != &other)
-                {
-                    reset();
-                    fd_ = std::exchange(other.fd_, -1);
-                }
-                return *this;
-            }
-            int get() const noexcept { return fd_; }
-            void reset() noexcept
-            {
-                if (fd_ >= 0)
-                    close(std::exchange(fd_, -1));
-            }
-
-          private:
-
-            int fd_;
-        };
-        ssize_t PipeWrite(int fd, const char* bytes, size_t count)
-        {
-            sigset_t block, old, pending;
-            sigemptyset(&block);
-            sigaddset(&block, SIGPIPE);
-            pthread_sigmask(SIG_BLOCK, &block, &old);
-            sigpending(&pending);
-            bool wasPending = sigismember(&pending, SIGPIPE);
-            auto n = write(fd, bytes, count);
-            int error = errno;
-            if (n < 0 && error == EPIPE && !wasPending)
-            {
-                timespec timeout{};
-                sigtimedwait(&block, nullptr, &timeout);
-            }
-            pthread_sigmask(SIG_SETMASK, &old, nullptr);
-            errno = error;
-            return n;
-        }
     }  // namespace
     struct WaylandTextClipboard::State
     {
@@ -180,7 +131,7 @@ namespace LWS::internal
         {
             for (auto it = sends.begin(); it != sends.end();)
             {
-                auto n = PipeWrite(it->fd.get(), it->text.data() + it->offset, it->text.size() - it->offset);
+                auto n = writePipe(it->fd.get(), it->text.data() + it->offset, it->text.size() - it->offset);
                 if (n > 0)
                     it->offset += size_t(n);
                 if (it->offset == it->text.size() || (n < 0 && errno != EAGAIN && errno != EINTR))

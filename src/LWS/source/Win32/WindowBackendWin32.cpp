@@ -24,6 +24,7 @@
     #include <LWS/source/Win32/internal/WindowBackendWin32.hpp>
     #include <LWS/Platform.hpp>
     #include "internal/DragAndDropTarget.hpp"
+    #include "internal/FileDragSource.hpp"
     #include "internal/MonitorInfo.hpp"
     #include "internal/PlatformState.hpp"
     #include "internal/WindowPosHelper.hpp"
@@ -1307,6 +1308,15 @@ namespace LWS
 
         fDragAndDrop = std::move(dragAndDrop);
         return Result::Success;
+    }
+
+    Result WindowBackendWin32::beginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview, Point hotspot)
+    {
+        if (fHwnd == nullptr) return Result::InvalidState;
+        if (fFileDragActive) return Result::InvalidState;
+        fFileDragActive = true;
+        struct Reset { bool& active; ~Reset() { active = false; } } reset{fFileDragActive};
+        return internal::beginFileDrag(fHwnd, fDragAndDrop.get(), path, preview, hotspot);
     }
 
     bool WindowBackendWin32::drawBitmap(HDC dc) const

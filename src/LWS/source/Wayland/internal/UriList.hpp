@@ -71,4 +71,32 @@ namespace LWS::internal
         }
         return paths;
     }
+
+    inline std::optional<std::string> fileUriListFromPath(const std::filesystem::path& path)
+    {
+        if (path.empty())
+            return {};
+        std::error_code error;
+        const auto bytes = std::filesystem::absolute(path, error).generic_u8string();
+        if (error || bytes.empty() || bytes.front() != u8'/')
+            return {};
+
+        std::string result = "file://";
+        static constexpr char hex[] = "0123456789ABCDEF";
+        for (char8_t value : bytes)
+        {
+            const auto byte = static_cast<unsigned char>(value);
+            if ((byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                (byte >= '0' && byte <= '9') || byte == '/' || byte == '-' || byte == '_' || byte == '.' || byte == '~')
+                result.push_back(static_cast<char>(byte));
+            else
+            {
+                result.push_back('%');
+                result.push_back(hex[byte >> 4]);
+                result.push_back(hex[byte & 0x0F]);
+            }
+        }
+        result += "\r\n";
+        return result;
+    }
 }  // namespace LWS::internal

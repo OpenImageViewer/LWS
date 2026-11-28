@@ -421,6 +421,7 @@ namespace LWS::internal
             {.fd = fSeatController.pollDescriptor(), .events = POLLIN, .revents = 0},
             {.fd = fDataDeviceController.pollDescriptor(), .events = POLLIN, .revents = 0},
         };
+        fDataDeviceController.appendPollDescriptors(descriptors);
         const size_t timerOffset = descriptors.size();
         std::vector<std::pair<int, std::shared_ptr<std::function<void()>>>> timers(fTimers.begin(), fTimers.end());
         for (const auto& [descriptor, callback] : timers)
