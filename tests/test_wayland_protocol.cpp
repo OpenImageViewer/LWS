@@ -240,6 +240,7 @@ namespace
         unsigned outgoingDragStarts{};
         bool outgoingDragIconCommittedAfterStart{};
         bool outgoingDragIconCommitHasBuffer{};
+        bool holdOutgoingDragIconBuffers{};
         int32_t outgoingDragIconAttachX{}, outgoingDragIconAttachY{};
         unsigned destroyedOffers{};
         unsigned offerReceives{};
@@ -373,6 +374,8 @@ namespace
                             server.outgoingDragSource = source;
                             server.outgoingDragOrigin = origin;
                             server.outgoingDragIcon = icon;
+                            if (icon && server.holdOutgoingDragIconBuffers)
+                                server.surfaces.at(wl_resource_get_id(icon))->holdBuffers = true;
                             server.outgoingDragSerial = serial;
                             ++server.outgoingDragStarts;
                         },
@@ -1394,6 +1397,90 @@ TEST_CASE("Wayland outgoing file drag exports a URI list and preview surface", "
     close(pipeDescriptors[0]);
     REQUIRE(count == static_cast<ssize_t>(std::string_view("file:///tmp/a%20b.txt\r\n").size()));
     REQUIRE(std::string_view(data.data(), static_cast<size_t>(count)) == "file:///tmp/a%20b.txt\r\n");
+}
+
+TEST_CASE("Wayland file drag can restart after cancellation before preview buffer release",
+          "[wayland][protocol][drag-drop]")
+{
+    ProtocolServer server(false, false, true);
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    server.Settle(context);
+    LWS::Window window(context);
+    auto config = Config();
+    config.visible = true;
+    REQUIRE(window.Create(config) == LWS::Result::Success);
+    server.Settle(context);
+    const auto surface = *LWS::Wayland::GetSurface(window);
+    const auto surfaceId = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(surface));
+    server.Invoke(
+        [&]
+        {
+            server.holdOutgoingDragIconBuffers = true;
+            server.Enter(0, surfaceId, 100);
+            server.Button(0, 101);
+        });
+    server.Settle(context);
+
+    const std::array<std::byte, 16> previewPixels{};
+    const LWS::BitmapBuffer preview{previewPixels, LWS::BitmapPixelFormat::Bgra8Premultiplied,
+                                    LWS::BitmapRowOrder::TopDown, 2, 2, 8};
+    REQUIRE(window.BeginFileDrag("/tmp/first.txt", &preview, {1, 1}) == LWS::Result::Success);
+    server.Settle(context);
+    const auto firstSource = server.outgoingDragSource;
+    const auto firstIcon = wl_resource_get_id(server.outgoingDragIcon);
+    REQUIRE(firstSource);
+    REQUIRE(server.surfaces.at(firstIcon)->heldBuffers.size() == 1);
+
+    server.Invoke([&] { wl_data_source_send_cancelled(firstSource); });
+    server.Settle(context);
+    REQUIRE(server.surfaces.at(firstIcon)->heldBuffers.size() == 1);
+    server.Invoke(
+        [&]
+        {
+            auto* pointer = server.seats[0]->pointers.at(0);
+            wl_pointer_send_button(pointer, 102, 2, 0x110, WL_POINTER_BUTTON_STATE_RELEASED);
+            wl_pointer_send_button(pointer, 103, 3, 0x110, WL_POINTER_BUTTON_STATE_PRESSED);
+        });
+    server.Settle(context);
+
+    const auto retry = window.BeginFileDrag("/tmp/second.txt", &preview, {1, 1});
+    if (retry == LWS::Result::Success)
+    {
+        server.Settle(context);
+        REQUIRE(server.outgoingDragStarts == 2);
+        const auto secondSource = server.outgoingDragSource;
+        const auto secondIcon = wl_resource_get_id(server.outgoingDragIcon);
+        REQUIRE(secondIcon != firstIcon);
+        CHECK(server.surfaces.at(secondIcon)->heldBuffers.size() == 1);
+        server.Invoke([&] { wl_data_source_send_cancelled(secondSource); });
+        server.Settle(context);
+        server.Invoke(
+            [&]
+            {
+                for (const auto icon : {firstIcon, secondIcon})
+                {
+                    auto& held = server.surfaces.at(icon)->heldBuffers;
+                    for (auto* buffer : held)
+                        wl_buffer_send_release(buffer);
+                    held.clear();
+                }
+            });
+        server.Settle(context);
+    }
+    else
+    {
+        server.Invoke(
+            [&]
+            {
+                auto& held = server.surfaces.at(firstIcon)->heldBuffers;
+                for (auto* buffer : held)
+                    wl_buffer_send_release(buffer);
+                held.clear();
+            });
+        server.Settle(context);
+    }
+    CHECK(retry == LWS::Result::Success);
 }
 
 TEST_CASE("Wayland cursor selection stays local through focus and capability transitions",

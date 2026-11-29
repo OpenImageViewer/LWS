@@ -47,6 +47,8 @@ namespace LWS::internal
 
       private:
 
+        struct FileDragSource;
+
         static void dataOffer(void* data, wl_data_device* device, wl_data_offer* offer);
         static void dataOfferMimeType(void* data, wl_data_offer* offer, const char* mimeType);
         static void dataOfferSourceActions(void* data, wl_data_offer* offer, uint32_t actions);
@@ -63,9 +65,7 @@ namespace LWS::internal
         void clearDragOffer();
         void clearDropTransfer();
         void processFileDragSends();
-        void finishFileDragSource();
-
-        struct FileDragSource;
+        void finishFileDragSource(FileDragSource* drag);
 
         WaylandPlatformState& fPlatform;
         WaylandTextClipboard fClipboard;
@@ -85,6 +85,7 @@ namespace LWS::internal
         int fDropDescriptor = -1;
         std::string fDropData;
         std::unique_ptr<FileDragSource> fFileDragSource;
+        std::vector<std::unique_ptr<FileDragSource>> fRetiredFileDragSources;
     };
 }  // namespace LWS::internal
 

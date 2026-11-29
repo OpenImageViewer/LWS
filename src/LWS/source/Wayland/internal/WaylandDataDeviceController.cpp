@@ -64,7 +64,7 @@ namespace LWS::internal
         {
             auto& drag = *static_cast<FileDragSource*>(data);
             drag.sourceFinished = true;
-            drag.owner->finishFileDragSource();
+            drag.owner->finishFileDragSource(&drag);
         }
         static void dropped(void*, wl_data_source*) {}
         static void finished(void* data, wl_data_source*) { cancelled(data, nullptr); }
@@ -73,7 +73,7 @@ namespace LWS::internal
         {
             auto& drag = *static_cast<FileDragSource*>(data);
             drag.bufferReleased = true;
-            drag.owner->finishFileDragSource();
+            drag.owner->finishFileDragSource(&drag);
         }
         std::string uriList;
     };
@@ -169,44 +169,64 @@ namespace LWS::internal
 
     void WaylandDataDeviceController::appendPollDescriptors(std::vector<pollfd>& descriptors) const
     {
-        if (fFileDragSource)
-            for (const auto& transfer : fFileDragSource->transfers)
+        const auto append = [&](const FileDragSource* drag)
+        {
+            if (!drag) return;
+            for (const auto& transfer : drag->transfers)
                 descriptors.push_back({.fd = transfer.fd.get(), .events = POLLOUT, .revents = 0});
+        };
+        append(fFileDragSource.get());
+        for (const auto& drag : fRetiredFileDragSources)
+            append(drag.get());
     }
 
     void WaylandDataDeviceController::processFileDragSends()
     {
-        if (!fFileDragSource)
-            return;
-        auto& transfers = fFileDragSource->transfers;
-        for (auto it = transfers.begin(); it != transfers.end();)
+        const auto process = [](FileDragSource& drag)
         {
-            const auto count = writePipe(it->fd.get(), it->data.data() + it->offset, it->data.size() - it->offset);
-            if (count > 0)
-                it->offset += static_cast<size_t>(count);
-            if (it->offset == it->data.size() || (count < 0 && errno != EAGAIN && errno != EINTR))
-                it = transfers.erase(it);
-            else
-                ++it;
-        }
+            for (auto it = drag.transfers.begin(); it != drag.transfers.end();)
+            {
+                const auto count = writePipe(it->fd.get(), it->data.data() + it->offset, it->data.size() - it->offset);
+                if (count > 0)
+                    it->offset += static_cast<size_t>(count);
+                if (it->offset == it->data.size() || (count < 0 && errno != EAGAIN && errno != EINTR))
+                    it = drag.transfers.erase(it);
+                else
+                    ++it;
+            }
+        };
+        if (fFileDragSource) process(*fFileDragSource);
+        for (const auto& drag : fRetiredFileDragSources)
+            process(*drag);
     }
 
-    void WaylandDataDeviceController::finishFileDragSource()
+    void WaylandDataDeviceController::finishFileDragSource(FileDragSource* drag)
     {
-        if (!fFileDragSource || !fFileDragSource->sourceFinished)
+        if (!drag || !drag->sourceFinished)
             return;
-        if (fFileDragSource->source)
+        if (drag->source)
         {
-            wl_data_source_destroy(std::exchange(fFileDragSource->source, nullptr));
+            wl_data_source_destroy(std::exchange(drag->source, nullptr));
         }
-        if (fFileDragSource->hasIcon && !fFileDragSource->iconDetached)
+        if (drag->hasIcon && !drag->iconDetached)
         {
-            wl_surface_attach(fFileDragSource->iconSurface, nullptr, 0, 0);
-            wl_surface_commit(fFileDragSource->iconSurface);
-            fFileDragSource->iconDetached = true;
+            wl_surface_attach(drag->iconSurface, nullptr, 0, 0);
+            wl_surface_commit(drag->iconSurface);
+            drag->iconDetached = true;
         }
-        if (!fFileDragSource->hasIcon || fFileDragSource->bufferReleased)
-            fFileDragSource.reset();
+        if (!drag->hasIcon || drag->bufferReleased)
+        {
+            if (fFileDragSource.get() == drag)
+                fFileDragSource.reset();
+            else
+                std::erase_if(fRetiredFileDragSources,
+                              [drag](const auto& retired) { return retired.get() == drag; });
+        }
+        else if (fFileDragSource.get() == drag)
+        {
+            // A cancelled drag can finish before the compositor releases its preview buffer.
+            fRetiredFileDragSources.push_back(std::move(fFileDragSource));
+        }
     }
 
     void WaylandDataDeviceController::bindManager(wl_registry* registry, uint32_t name, uint32_t version)
@@ -380,7 +400,7 @@ namespace LWS::internal
         if (fFileDragSource)
         {
             fFileDragSource->sourceFinished = true;
-            finishFileDragSource();
+            finishFileDragSource(fFileDragSource.get());
         }
         clearDragOffer();
         clearDropTransfer();
@@ -455,7 +475,7 @@ namespace LWS::internal
         if (fFileDragSource && fFileDragSource->origin == &window)
         {
             fFileDragSource->sourceFinished = true;
-            finishFileDragSource();
+            finishFileDragSource(fFileDragSource.get());
         }
         if (fDragWindow == &window)
             clearDragOffer();
