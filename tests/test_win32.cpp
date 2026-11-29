@@ -25,6 +25,8 @@
     #include <chrono>
     #include <cstddef>
     #include <cmath>
+    #include <filesystem>
+    #include <fstream>
     #include <thread>
     #include <type_traits>
     #include <vector>
@@ -217,6 +219,76 @@ TEST_CASE("Window icons apply before creation, replace, and reset", "[window][ic
     DeleteObject(info.hbmColor);
     REQUIRE(bytes == LONG(bits.size()));
     REQUIRE((std::to_integer<unsigned>(bits.front()) & 0xc0U) == 0xc0U);
+}
+
+TEST_CASE("Outgoing file drag transfers a file when a preview is supplied", "[window][drag-drop][win32]")
+{
+    Context context;
+    LWS::Window source(context.value), target(context.value);
+    REQUIRE(source.Create({.title = L"LWS drag source", .position = LWS::Point{100, 100},
+                           .clientSize = {300, 200}, .visible = true}) == LWS::Result::Success);
+    REQUIRE(target.Create({.title = L"LWS drag target", .position = LWS::Point{500, 100},
+                           .clientSize = {300, 200}, .visible = true, .dragAndDropEnabled = true}) ==
+            LWS::Result::Success);
+
+    const auto file = std::filesystem::temp_directory_path() /
+                      (L"lws-drag-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                       std::to_wstring(GetTickCount64()) + L".txt");
+    struct RemoveFile { std::filesystem::path path; ~RemoveFile() { std::error_code ec; std::filesystem::remove(path, ec); } };
+    RemoveFile cleanup{file};
+    { std::ofstream output(file); REQUIRE(output.good()); output << "drag test"; }
+
+    std::filesystem::path received;
+    std::atomic_bool dragReturned{};
+    auto listener = target.Listen([&](const LWS::AnyEvent& event) {
+        if (const auto* drop = std::get_if<LWS::EventDragDropFile>(&event)) {
+            received = drop->fileName;
+            return LWS::EventResponse::Handled;
+        }
+        return LWS::EventResponse::Unhandled;
+    });
+    REQUIRE(listener);
+
+    const auto sourceHwnd = Hwnd(source), targetHwnd = Hwnd(target);
+    REQUIRE(SetForegroundWindow(sourceHwnd));
+    RECT sourceRect{}, targetRect{};
+    REQUIRE(GetClientRect(sourceHwnd, &sourceRect));
+    REQUIRE(GetClientRect(targetHwnd, &targetRect));
+    POINT sourcePoint{sourceRect.right / 2, sourceRect.bottom / 2};
+    POINT targetPoint{targetRect.right / 2, targetRect.bottom / 2};
+    REQUIRE(ClientToScreen(sourceHwnd, &sourcePoint));
+    REQUIRE(ClientToScreen(targetHwnd, &targetPoint));
+    REQUIRE(SetCursorPos(sourcePoint.x, sourcePoint.y));
+    INPUT button{};
+    button.type = INPUT_MOUSE;
+    button.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    REQUIRE(SendInput(1, &button, sizeof(button)) == 1);
+
+    std::jthread finishDrag([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        SetCursorPos(targetPoint.x, targetPoint.y);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        INPUT release{};
+        release.type = INPUT_MOUSE;
+        release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SendInput(1, &release, sizeof(release));
+        for (int attempt = 0; attempt < 20 && !dragReturned.load(); ++attempt)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (!dragReturned.load()) {
+            INPUT escape{};
+            escape.type = INPUT_KEYBOARD;
+            escape.ki.wVk = VK_ESCAPE;
+            SendInput(1, &escape, sizeof(escape));
+        }
+    });
+    const std::array<std::byte, 16> pixels{};
+    const LWS::BitmapBuffer preview{pixels, LWS::BitmapPixelFormat::Bgra8Premultiplied,
+                                    LWS::BitmapRowOrder::TopDown, 2, 2, 8};
+    const auto result = source.BeginFileDrag(file, &preview, {1, 1});
+    dragReturned = true;
+    finishDrag.join();
+    CHECK(result == LWS::Result::Success);
+    CHECK(received == file);
 }
 
 TEST_CASE("Failed creation preserves a window icon for retry", "[window][icon][win32]")

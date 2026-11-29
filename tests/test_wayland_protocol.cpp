@@ -64,6 +64,7 @@ namespace
             wl_resource* fractional{};
             wl_resource* buffer{};
             int bufferScale{1};
+            int32_t attachX{}, attachY{};
             bool configured{};
             bool holdBuffers{};
             unsigned roleCreations{};
@@ -237,6 +238,9 @@ namespace
         wl_resource* outgoingDragIcon{};
         uint32_t outgoingDragSerial{};
         unsigned outgoingDragStarts{};
+        bool outgoingDragIconCommittedAfterStart{};
+        bool outgoingDragIconCommitHasBuffer{};
+        int32_t outgoingDragIconAttachX{}, outgoingDragIconAttachY{};
         unsigned destroyedOffers{};
         unsigned offerReceives{};
         bool holdOfferReads{};
@@ -506,8 +510,13 @@ namespace
                                                           wl_resource_get_version(compositor), id);
                     static const struct wl_surface_interface impl{
                         .destroy = Destroy,
-                        .attach = [](wl_client*, wl_resource* resource, wl_resource* buffer, int32_t, int32_t)
-                        { static_cast<Surface*>(wl_resource_get_user_data(resource))->buffer = buffer; },
+                        .attach = [](wl_client*, wl_resource* resource, wl_resource* buffer, int32_t x, int32_t y)
+                        {
+                            auto& surface = *static_cast<Surface*>(wl_resource_get_user_data(resource));
+                            surface.buffer = buffer;
+                            surface.attachX = x;
+                            surface.attachY = y;
+                        },
                         .damage = [](wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {},
                         .frame =
                             [](wl_client* client, wl_resource*, uint32_t id)
@@ -522,6 +531,13 @@ namespace
                             [](wl_client*, wl_resource* resource)
                         {
                             auto& surface = *static_cast<Surface*>(wl_resource_get_user_data(resource));
+                            if (resource == surface.server->outgoingDragIcon)
+                            {
+                                surface.server->outgoingDragIconCommittedAfterStart = true;
+                                surface.server->outgoingDragIconCommitHasBuffer = surface.buffer != nullptr;
+                                surface.server->outgoingDragIconAttachX = surface.attachX;
+                                surface.server->outgoingDragIconAttachY = surface.attachY;
+                            }
                             if (surface.toplevel && !surface.configured && surface.server->configureOnCommit)
                             {
                                 surface.configured = true;
@@ -1354,6 +1370,13 @@ TEST_CASE("Wayland outgoing file drag exports a URI list and preview surface", "
     REQUIRE(server.outgoingDragStarts == 1);
     REQUIRE(server.outgoingDragOrigin == server.surfaces.at(surfaceId)->surface);
     CHECK((server.outgoingDragIcon != nullptr) == withPreview);
+    if (withPreview)
+    {
+        CHECK(server.outgoingDragIconCommittedAfterStart);
+        CHECK(server.outgoingDragIconCommitHasBuffer);
+        CHECK(server.outgoingDragIconAttachX == -1);
+        CHECK(server.outgoingDragIconAttachY == -1);
+    }
     REQUIRE(server.outgoingDragSerial == 101);
 
     int pipeDescriptors[2];

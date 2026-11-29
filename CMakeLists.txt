@@ -1,8 +1,6 @@
 cmake_minimum_required(VERSION 3.20) #TODO: 4.2 creates a build error
 project("LWS")
 
-set(CMAKE_CXX_STANDARD 26)
-
 option(LWS_BUILD_EXAMPLES "Build LWS example executable" ${PROJECT_IS_TOP_LEVEL})
 option(LWS_BUILD_TESTS "Build LWS tests" ${PROJECT_IS_TOP_LEVEL})
 option(LWS_BUILD_SHARED "Build LWSLib as a shared library" OFF)
@@ -230,7 +228,6 @@ if(LWS_BUILD_UI)
     add_library(LWSUI::LWSUI ALIAS LWSUI)
     target_include_directories(LWSUI PUBLIC src/LWSUI/include)
     target_link_libraries(LWSUI PUBLIC LWSLib LLUtils::LLUtils)
-    target_compile_features(LWSUI PUBLIC cxx_std_26)
     if(WIN32)
         target_sources(LWSUI PRIVATE src/LWSUI/source/CanvasWin32.cpp)
         target_link_libraries(LWSUI PRIVATE d2d1 dwrite windowscodecs)

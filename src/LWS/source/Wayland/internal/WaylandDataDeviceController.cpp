@@ -136,12 +136,6 @@ namespace LWS::internal
             }
             static constexpr wl_buffer_listener bufferListener{.release = FileDragSource::released};
             wl_buffer_add_listener(drag->iconBuffer->buffer, &bufferListener, drag.get());
-            if (wl_surface_get_version(drag->iconSurface) >= WL_SURFACE_OFFSET_SINCE_VERSION)
-                wl_surface_offset(drag->iconSurface, -hotspot.x, -hotspot.y);
-            wl_surface_attach(drag->iconSurface, drag->iconBuffer->buffer,
-                              wl_surface_get_version(drag->iconSurface) < WL_SURFACE_OFFSET_SINCE_VERSION ? -hotspot.x : 0,
-                              wl_surface_get_version(drag->iconSurface) < WL_SURFACE_OFFSET_SINCE_VERSION ? -hotspot.y : 0);
-            wl_surface_commit(drag->iconSurface);
             drag->hasIcon = true;
         }
 
@@ -159,6 +153,16 @@ namespace LWS::internal
         fFileDragSource = std::move(drag);
         wl_data_device_start_drag(fDataDevice, source, static_cast<wl_surface*>(window.surface()), icon,
                                   fPlatform.pointerButtonSerial());
+        if (fFileDragSource->hasIcon)
+        {
+            auto* iconSurface = fFileDragSource->iconSurface;
+            const bool supportsOffset = wl_surface_get_version(iconSurface) >= WL_SURFACE_OFFSET_SINCE_VERSION;
+            if (supportsOffset)
+                wl_surface_offset(iconSurface, -hotspot.x, -hotspot.y);
+            wl_surface_attach(iconSurface, fFileDragSource->iconBuffer->buffer,
+                              supportsOffset ? 0 : -hotspot.x, supportsOffset ? 0 : -hotspot.y);
+            wl_surface_commit(iconSurface);
+        }
         wl_display_flush(fPlatform.display());
         return Result::Success;
     }
