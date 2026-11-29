@@ -29,6 +29,16 @@ namespace LWS::internal
         }
     }
 
+    void DragAndDropTarget::setDragImageHelper(IDropTargetHelper* helper)
+    {
+        if (fDragImageHelper.Get() == helper)
+            return;
+        if (fDragImageActive && fDragImageHelper)
+            fDragImageHelper->DragLeave();
+        fDragImageActive = false;
+        fDragImageHelper = helper;
+    }
+
     HRESULT DragAndDropTarget::QueryInterface(REFIID riid, void** ppv)
     {
         if (ppv == nullptr)
@@ -69,7 +79,9 @@ namespace LWS::internal
         if (fDragImageHelper)
         {
             POINT screen{point.x, point.y};
-            return fDragImageHelper->DragEnter(fHwnd, data, &screen, DROPEFFECT_NONE);
+            const auto result = fDragImageHelper->DragEnter(fHwnd, data, &screen, DROPEFFECT_NONE);
+            fDragImageActive = SUCCEEDED(result);
+            return result;
         }
         return S_OK;
     }
@@ -90,7 +102,10 @@ namespace LWS::internal
 
     HRESULT DragAndDropTarget::DragLeave()
     {
-        return fDragImageHelper ? fDragImageHelper->DragLeave() : S_OK;
+        if (!fDragImageHelper || !fDragImageActive)
+            return S_OK;
+        fDragImageActive = false;
+        return fDragImageHelper->DragLeave();
     }
 
     HRESULT DragAndDropTarget::Drop(IDataObject* pdto, DWORD, POINTL point, DWORD* pdwEffect)
@@ -103,6 +118,7 @@ namespace LWS::internal
         {
             POINT screen{point.x, point.y};
             fDragImageHelper->Drop(pdto, &screen, DROPEFFECT_NONE);
+            fDragImageActive = false;
         }
         if (!fVisualOnly)
             openFilesFromDataObject(pdto);

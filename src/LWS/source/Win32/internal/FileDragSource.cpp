@@ -153,15 +153,20 @@ namespace LWS::internal
         image.crColorKey = CLR_NONE;
         if (FAILED(sourceHelper->InitializeFromBitmap(&image, data.Get()))) return Result::Failure;
 
+        // RegisterDragDrop owns a COM ref, so revoke the temporary target before releasing ours.
+        const auto releaseTemporary = [](DragAndDropTarget* target) {
+            if (!target) return;
+            target->detach();
+            target->Release();
+        };
+        std::unique_ptr<DragAndDropTarget, decltype(releaseTemporary)> temporary(nullptr, releaseTemporary);
         Microsoft::WRL::ComPtr<IDropTargetHelper> targetHelper;
         if (SUCCEEDED(CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER,
                                        IID_PPV_ARGS(targetHelper.GetAddressOf()))))
         {
-            std::shared_ptr<DragAndDropTarget> temporary;
             if (!registeredTarget)
             {
-                temporary = std::shared_ptr<DragAndDropTarget>(new (std::nothrow) DragAndDropTarget(nativeWindow, {}),
-                    [](DragAndDropTarget* target) { if (target) target->Release(); });
+                temporary.reset(new (std::nothrow) DragAndDropTarget(nativeWindow, {}));
                 if (temporary && SUCCEEDED(temporary->getAttachResult())) registeredTarget = temporary.get();
             }
             if (registeredTarget) registeredTarget->setDragImageHelper(targetHelper.Get());

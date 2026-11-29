@@ -13,6 +13,7 @@
     #include <LWS/Win32/Platform.hpp>
     #include <LWS/Win32/WindowExtensions.hpp>
     #include <LWS/Window.hpp>
+    #include <LWS/source/Win32/internal/DragAndDropTarget.hpp>
     #include <LWS/source/Win32/internal/WindowPosHelper.hpp>
 
     #define WIN32_LEAN_AND_MEAN
@@ -221,7 +222,7 @@ TEST_CASE("Window icons apply before creation, replace, and reset", "[window][ic
     REQUIRE((std::to_integer<unsigned>(bits.front()) & 0xc0U) == 0xc0U);
 }
 
-TEST_CASE("Outgoing file drag transfers a file when a preview is supplied", "[window][drag-drop][win32]")
+TEST_CASE("Outgoing file drag can be canceled and retried with a preview", "[window][drag-drop][win32]")
 {
     Context context;
     LWS::Window source(context.value), target(context.value);
@@ -258,12 +259,43 @@ TEST_CASE("Outgoing file drag transfers a file when a preview is supplied", "[wi
     POINT targetPoint{targetRect.right / 2, targetRect.bottom / 2};
     REQUIRE(ClientToScreen(sourceHwnd, &sourcePoint));
     REQUIRE(ClientToScreen(targetHwnd, &targetPoint));
+    const std::array<std::byte, 16> pixels{};
+    const LWS::BitmapBuffer preview{pixels, LWS::BitmapPixelFormat::Bgra8Premultiplied,
+                                    LWS::BitmapRowOrder::TopDown, 2, 2, 8};
     REQUIRE(SetCursorPos(sourcePoint.x, sourcePoint.y));
     INPUT button{};
     button.type = INPUT_MOUSE;
     button.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
     REQUIRE(SendInput(1, &button, sizeof(button)) == 1);
 
+    std::jthread cancelDrag([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        INPUT escape{};
+        escape.type = INPUT_KEYBOARD;
+        escape.ki.wVk = VK_ESCAPE;
+        SendInput(1, &escape, sizeof(escape));
+        escape.ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(1, &escape, sizeof(escape));
+    });
+    CHECK(source.BeginFileDrag(file, &preview, {1, 1}) == LWS::Result::Success);
+    cancelDrag.join();
+    button.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    REQUIRE(SendInput(1, &button, sizeof(button)) == 1);
+
+    HRESULT registration{};
+    {
+        LWS::internal::DragAndDropTarget probe(sourceHwnd, {});
+        registration = probe.getAttachResult();
+        // Clean the leaked registration on the failing implementation so the
+        // test leaves its HWND and OLE state tidy after reporting the failure.
+        if (registration == DRAGDROP_E_ALREADYREGISTERED)
+            RevokeDragDrop(sourceHwnd);
+    }
+    REQUIRE(registration == S_OK);
+
+    REQUIRE(SetCursorPos(sourcePoint.x, sourcePoint.y));
+    button.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    REQUIRE(SendInput(1, &button, sizeof(button)) == 1);
     std::jthread finishDrag([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         SetCursorPos(targetPoint.x, targetPoint.y);
@@ -281,9 +313,6 @@ TEST_CASE("Outgoing file drag transfers a file when a preview is supplied", "[wi
             SendInput(1, &escape, sizeof(escape));
         }
     });
-    const std::array<std::byte, 16> pixels{};
-    const LWS::BitmapBuffer preview{pixels, LWS::BitmapPixelFormat::Bgra8Premultiplied,
-                                    LWS::BitmapRowOrder::TopDown, 2, 2, 8};
     const auto result = source.BeginFileDrag(file, &preview, {1, 1});
     dragReturned = true;
     finishDrag.join();

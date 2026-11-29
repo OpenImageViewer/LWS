@@ -20,7 +20,7 @@ namespace LWS::internal
 
         void detach();
         void setVisualOnly(bool enabled) { fVisualOnly = enabled; }
-        void setDragImageHelper(IDropTargetHelper* helper) { fDragImageHelper = helper; }
+        void setDragImageHelper(IDropTargetHelper* helper);
         [[nodiscard]] HRESULT getAttachResult() const { return fAttachResult; }
 
         STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override;
@@ -40,6 +40,7 @@ namespace LWS::internal
         DragDropCallback fCallback;
         HRESULT fAttachResult = E_UNEXPECTED;
         bool fVisualOnly{};
+        bool fDragImageActive{};
         Microsoft::WRL::ComPtr<IDropTargetHelper> fDragImageHelper;
     };
 }

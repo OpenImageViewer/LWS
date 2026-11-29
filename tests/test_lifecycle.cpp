@@ -678,6 +678,46 @@ TEST_CASE("A drop callback may revoke and release its native target", "[lifecycl
     REQUIRE(calls == 1);
     REQUIRE(lifetime.expired());
 }
+
+TEST_CASE("Canceling a visual-only drag leaves its image helper", "[lifecycle][dragdrop][win32]")
+{
+    struct Helper final : IDropTargetHelper
+    {
+        ULONG references{1};
+        unsigned enters{}, leaves{};
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override
+        {
+            if (!object) return E_POINTER;
+            *object = nullptr;
+            if (id != IID_IUnknown && id != IID_IDropTargetHelper) return E_NOINTERFACE;
+            *object = static_cast<IDropTargetHelper*>(this);
+            AddRef();
+            return S_OK;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+        ULONG STDMETHODCALLTYPE Release() override { return --references; }
+        HRESULT STDMETHODCALLTYPE DragEnter(HWND, IDataObject*, POINT*, DWORD) override { ++enters; return S_OK; }
+        HRESULT STDMETHODCALLTYPE DragLeave() override { ++leaves; return S_OK; }
+        HRESULT STDMETHODCALLTYPE DragOver(POINT*, DWORD) override { return S_OK; }
+        HRESULT STDMETHODCALLTYPE Drop(IDataObject*, POINT*, DWORD) override { return S_OK; }
+        HRESULT STDMETHODCALLTYPE Show(BOOL) override { return S_OK; }
+    } helper;
+
+    LWS::internal::DragAndDropTarget target(nullptr, {});
+    target.setDragImageHelper(&helper);
+    DWORD effect = DROPEFFECT_NONE;
+    REQUIRE(target.DragEnter(nullptr, 0, POINTL{}, &effect) == S_OK);
+    REQUIRE(helper.enters == 1);
+    target.setDragImageHelper(nullptr);
+    REQUIRE(helper.leaves == 1);
+    target.setDragImageHelper(&helper);
+    REQUIRE(target.DragEnter(nullptr, 0, POINTL{}, &effect) == S_OK);
+    REQUIRE(helper.enters == 2);
+    target.setDragImageHelper(nullptr);
+    REQUIRE(helper.leaves == 2);
+    REQUIRE(target.DragLeave() == S_OK);
+    REQUIRE(helper.leaves == 2);
+}
     #endif
 
 TEST_CASE("Invalid window requests preserve state", "[lifecycle][capability]")
