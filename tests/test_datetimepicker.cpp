@@ -17,6 +17,7 @@
 #ifdef LWS_TEST_UI
 namespace
 {
+    constexpr float CalendarDayRowHeight = 12.f * 1.05f * 2.4f;
     struct DateTimePickerFixture
     {
         DateTimePickerFixture()
@@ -53,12 +54,13 @@ namespace
     float TimeRowTargetX(const LWSUI::DateTimePicker& picker,LWSUI::UIHost& host,LWSUI::Rect popup,int field)
     {
         auto font=picker.Font();font.size*=1.3f;font.weight=600;
-        auto formatFont=picker.Font();formatFont.size*=.85f;formatFont.weight=600;
+        auto formatFont=picker.Font();formatFont.size*=.85f*1.15f;formatFont.weight=600;
         const auto width=[&](std::string_view text,const LWSUI::FontSpec& spec)
         { return host.MeasureText(text,380,false,spec).width; };
-        const float chip=width("00",font)+10,gap=3,colon=width(":",font);
+        const float spacingScale=picker.Font().size/16.f;
+        const float chip=width("00",font)+10*spacingScale,gap=3*spacingScale,colon=width(":",font);
         const float minute=chip+2*gap+colon,second=minute+chip+2*gap+colon;
-        const float format=second+chip+gap,formatWidth=width(picker.TwelveHour()?"PM":"24H",formatFont)+14;
+        const float format=second+chip+gap,formatWidth=width(picker.TwelveHour()?"PM":"24H",formatFont)+14*spacingScale;
         const float start=(380-format-formatWidth)/2;
         const float offsets[]{0,minute,second,format};
         return popup.x+start+offsets[field]+(field==3?formatWidth:chip)/2;
@@ -114,6 +116,18 @@ TEST_CASE("DateTimePicker validates and retains its complete value", "[ui][datet
     fixture.picker->SetValue({year{2025}, January, day{1}}, 9, 0, 0, false);
     fixture.picker->ClosePopups(LWSUI::EditPhase::Cancel);
     REQUIRE((fixture.picker->Date() == year_month_day{year{2025}, January, day{1}}));
+}
+
+TEST_CASE("DateTimePicker control spacing follows its resolved font size", "[ui][datetimepicker][layout]")
+{
+    DateTimePickerFixture fixture;
+    const auto compactHeight = fixture.picker->Measure({480, 360}).height;
+    REQUIRE(compactHeight < 32);
+
+    auto style = fixture.picker->Style();
+    style.font.size = 20;
+    fixture.picker->SetStyle(style);
+    CHECK(fixture.picker->Measure({480, 360}).height > compactHeight);
 }
 
 TEST_CASE("DateTimePicker accepts two digit time edits in sequence", "[ui][datetimepicker][edit]")
@@ -315,7 +329,7 @@ TEST_CASE("DateTimePicker Up and Down move the focused calendar day by a week", 
     const year_month_day aprilFirst{year{2024},April,day{1}};
     const int offset=(int(weekday{sys_days{aprilFirst}}.c_encoding())-int(fixture.picker->FirstDayOfWeek().c_encoding())+7)%7;
     const int selectedCell=offset+17;
-    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Down,.x=popup.x+(selectedCell%7+.5f)*popup.width/7,.y=popup.y+80+(selectedCell/7+.5f)*31}));
+    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Down,.x=popup.x+(selectedCell%7+.5f)*popup.width/7,.y=popup.y+80+(selectedCell/7+.5f)*CalendarDayRowHeight}));
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::KeyDown,.key=LWS::KeyCode::Up}));
     REQUIRE(fixture.picker->Date().day()==day{11});
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::KeyDown,.key=LWS::KeyCode::Down}));
@@ -340,13 +354,13 @@ TEST_CASE("DateTimePicker calendar day navigation wraps when configured", "[ui][
     const year_month_day aprilFirst{year{2024},April,day{1}};
     const int offset=(int(weekday{sys_days{aprilFirst}}.c_encoding())-int(fixture.picker->FirstDayOfWeek().c_encoding())+7)%7;
     const int cell=offset+29;
-    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Down,.x=popup.x+(cell%7+.5f)*popup.width/7,.y=popup.y+80+(cell/7+.5f)*31}));
+    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Down,.x=popup.x+(cell%7+.5f)*popup.width/7,.y=popup.y+80+(cell/7+.5f)*CalendarDayRowHeight}));
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::KeyDown,.key=LWS::KeyCode::Right}));
     REQUIRE(fixture.picker->Date().month()==April);
     REQUIRE(fixture.picker->Date().day()==day{1});
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::KeyDown,.key=LWS::KeyCode::Left}));
     REQUIRE(fixture.picker->Date().day()==day{30});
-    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Wheel,.x=popup.x+(cell%7+.5f)*popup.width/7,.y=popup.y+80+(cell/7+.5f)*31,.wheel=4}));
+    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Wheel,.x=popup.x+(cell%7+.5f)*popup.width/7,.y=popup.y+80+(cell/7+.5f)*CalendarDayRowHeight,.wheel=4}));
     REQUIRE(fixture.picker->Date().day()==day{29});
     fixture.picker->ClosePopups(LWSUI::EditPhase::Cancel);
 }
@@ -507,7 +521,7 @@ TEST_CASE("DateTimePicker wheel works over the main date and time fields", "[ui]
     const year_month_day aprilFirst{year{2024},April,day{1}};
     const int aprilOffset=(int(weekday{sys_days{aprilFirst}}.c_encoding())-int(fixture.picker->FirstDayOfWeek().c_encoding())+7)%7;
     const int april30Cell=aprilOffset+29;
-    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Wheel,.x=popup.x+(april30Cell%7+.5f)*popup.width/7,.y=popup.y+80+(april30Cell/7)*31+15,.wheel=1}));
+    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Wheel,.x=popup.x+(april30Cell%7+.5f)*popup.width/7,.y=popup.y+80+(april30Cell/7)*CalendarDayRowHeight+CalendarDayRowHeight/2,.wheel=1}));
     REQUIRE(fixture.picker->Date().day()==day{29});
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Wheel,.x=popup.x+(aprilOffset+.5f)*popup.width/7,.y=popup.y+95,.wheel=1}));
     REQUIRE(fixture.picker->Date().day()==day{28});
@@ -538,6 +552,20 @@ TEST_CASE("DateTimePicker year edit wheel applies immediately and preserves a va
     REQUIRE((fixture.picker->Date()==year_month_day{year{2023},February,day{28}}));
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::KeyDown,.key=LWS::KeyCode::Enter}));
     fixture.picker->ClosePopups(LWSUI::EditPhase::Commit);
+}
+
+TEST_CASE("DateTimePicker day wheel still works while the year header is focused", "[ui][datetimepicker][scroll]")
+{
+    DateTimePickerFixture fixture;
+    using namespace std::chrono;
+    fixture.picker->SetValue({year{2024}, April, day{18}});
+    fixture.picker->Open();
+    fixture.host->Update();
+    const auto popup = PopupRect(fixture);
+
+    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Down,.x=popup.x+230,.y=popup.y+20}));
+    REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Wheel,.x=popup.x+25,.y=popup.y+95,.wheel=1}));
+    CHECK(fixture.picker->Date().day() == day{17});
 }
 
 TEST_CASE("DateTimePicker popup advances time editing across fields", "[ui][datetimepicker][edit]")
@@ -908,7 +936,7 @@ TEST_CASE("DateTimePicker Escape cancels and OK commits the opening value", "[ui
     const int position=offset+19;
     const auto popup=PopupRect(fixture);
     const float dayX=popup.x+(position%7+.5f)*popup.width/7;
-    const float dayY=popup.y+80+(position/7)*31+15;
+    const float dayY=popup.y+80+(position/7)*CalendarDayRowHeight+CalendarDayRowHeight/2;
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Down,.x=dayX,.y=dayY}));
     REQUIRE((fixture.picker->Date()==year_month_day{year{2024},April,day{20}}));
     REQUIRE(fixture.host->Route({.kind = LWSUI::InputKind::KeyDown, .key = LWS::KeyCode::Escape}));

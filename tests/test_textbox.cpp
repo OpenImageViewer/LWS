@@ -1175,7 +1175,7 @@ TEST_CASE("Color fields preserve charcoal fill and show focus below validation a
     }
 }
 
-TEST_CASE("Color typography inherits theme fonts while keeping semibold minimum size", "[ui][text][font][color]")
+TEST_CASE("Color typography inherits compact theme sizing while keeping semibold weight", "[ui][text][font][color]")
 {
     TextEnvironment env("MMMM", {260, 80}, TextBoxMode::SingleLine);
     env.text->fontRole = Control::FontRole::Small;
@@ -1186,7 +1186,7 @@ TEST_CASE("Color typography inherits theme fonts while keeping semibold minimum 
     env.text->SetStyle(theme);
     internal::ConfigureColorTextBox(*env.text);
     const Control& base = *env.text;
-    REQUIRE(base.Font().size == 16);
+    REQUIRE(base.Font().size == 12);
     REQUIRE(base.Font().weight == 600);
     REQUIRE(base.Font().family == "Arial");
     theme.smallFont.size = 26;

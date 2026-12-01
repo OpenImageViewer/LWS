@@ -56,14 +56,14 @@ namespace LWSUI
         LLUtils::Color popupSurface{uint32_t{0xffffffff}};
         LLUtils::Color checkerDark{uint32_t{0x999999ff}}, checkerLight{uint32_t{0xddddddff}};
         LLUtils::Color modalOverlay{uint32_t{0x000000a0}};
-        FontSpec font{16}, smallFont{96.f / 7}, headingFont{120.f / 7}, titleFont{184.f / 7}, glyphFont{80.f / 7};
+        FontSpec font{12}, smallFont{11}, headingFont{13}, titleFont{15}, glyphFont{11};
         LLUtils::Color searchForeground{uint32_t{0x292315ff}}, searchBackground{uint32_t{0xffeda3ff}};
         LLUtils::Color selectionForeground{uint32_t{0x20252bff}};
         // All geometry is in logical pixels, independent of typography.
         float spacing = 0, rowHeight = 240.f / 7, padding = 8;
         float cornerRadius = 6;
         float labelPadding = 4, textPadding = 6, borderWidth = 1, focusWidth = 2;
-        float checkboxSize = 160.f / 7, choiceGap = 80.f / 7, radioHeight = 216.f / 7;
+        float checkboxSize = 14, choiceGap = 5, radioHeight = 216.f / 7;
         float rockerWidth = 200.f / 7, browseWidth = 40, swatchWidth = 34, swatchGap = 4, checkerSize = 8;
         float sliderThickness = 4, sliderThumbWidth = 8, scrollbarWidth = 128.f / 7;
         float scrollbarMargin = 48.f / 7, scrollbarInset = 16.f / 7, scrollbarMinThumb = 192.f / 7;
@@ -71,8 +71,8 @@ namespace LWSUI
         float treeRowHeight = 352.f / 7, treeIndent = 144.f / 7, treeLabelInset = 208.f / 7;
         float treeRowInset = 96.f / 7, treeLineInset = 176.f / 7, treeRowPadding = 48.f / 7;
         float editorMinLeft = 1600.f / 7, editorFraction = .47f, resetWidth = 544.f / 7;
-        float menuRowHeight = 224.f / 7, menuMaxRows = 8, menuPadding = 40.f / 7;
-        float menuBarHeight = 320.f / 7, menuBarPadding = 96.f / 7, menuArrowWidth = 128.f / 7;
+        float menuRowHeight = 24, menuMaxRows = 32, menuPadding = 2;
+        float menuBarHeight = 32, menuBarPadding = 9, menuArrowWidth = 128.f / 7;
         int menuHoverDelayMs = 400;
         float popupWidth = 720, popupHeight = 600, popupPadding = 160.f / 7;
         float popupGap = 96.f / 7, popupPreviewHeight = 384.f / 7;

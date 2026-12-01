@@ -1833,7 +1833,27 @@ TEST_CASE("Unconfigured LWSUI controls and hosts use Light with explicit palette
     REQUIRE(theme.surface == LLUtils::Color{uint32_t{0xffffffff}});
     REQUIRE(theme.foreground == LLUtils::Color{uint32_t{0x20252bff}});
     REQUIRE(theme.accent == LLUtils::Color{uint32_t{0x005fccff}});
+    REQUIRE(theme.font.size == 12);
+    REQUIRE(theme.smallFont.size == 11);
+    REQUIRE(theme.headingFont.size == 13);
+    REQUIRE(theme.titleFont.size == 15);
+    REQUIRE(theme.glyphFont.size == 11);
+    REQUIRE(theme.checkboxSize == 14);
+    REQUIRE(theme.choiceGap == 5);
+    REQUIRE(theme.menuBarHeight == 32);
+    REQUIRE(theme.menuBarPadding == 9);
+    REQUIRE(theme.menuRowHeight == 24);
+    REQUIRE(theme.menuPadding == 2);
+    REQUIRE(theme.menuMaxRows == 32);
     REQUIRE(MakeTheme().background == theme.background);
+    for (const auto preset : ThemePresets)
+    {
+        const auto style = MakeTheme(preset);
+        REQUIRE(style.font.size == theme.font.size);
+        REQUIRE(style.checkboxSize == theme.checkboxSize);
+        REQUIRE(style.menuBarHeight == theme.menuBarHeight);
+        REQUIRE(style.menuMaxRows == theme.menuMaxRows);
+    }
     REQUIRE(MakeTheme(ThemePreset::Dark).background == LLUtils::Color{uint32_t{0x171c25ff}});
     REQUIRE(MakeTheme(ThemePreset::Dark).changed == LLUtils::Color{uint32_t{0xfbbf24ff}});
     REQUIRE(MakeTheme(ThemePreset::Warm).background == LLUtils::Color{uint32_t{0xf4ede2ff}});

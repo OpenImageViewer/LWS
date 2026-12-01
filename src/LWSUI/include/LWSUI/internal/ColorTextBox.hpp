@@ -41,6 +41,6 @@ namespace LWSUI::internal
         });
         text.SetFocusOutline(true);
         text.SetFontWeight(600);
-        text.SetMinimumFontSize(16);
+        text.SetMinimumFontSize(12);
     }
 }

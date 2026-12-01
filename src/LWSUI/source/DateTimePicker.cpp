@@ -125,13 +125,19 @@ namespace LWSUI
                 c.StrokeRoundedRect(b.x + .5f, b.y + .5f, b.width - 1, b.height - 1, CornerRadius(), s.borderWidth, s.line);
                 auto text = [&](std::string v, float x, float y, float w, float h, LLUtils::Color color)
                     { c.CenteredText(v, x, y, w, h, color, Font()); };
+                auto prominentText = [&](std::string v, float x, float y, float w, float h, LLUtils::Color color)
+                {
+                    auto font = Font();
+                    font.size *= 1.12f;
+                    c.CenteredText(v, x, y, w, h, color, font);
+                };
                 if(Hover(0,8,32,32))c.FillRoundedRect(b.x+2,b.y+8,32,32,5,hoverHighlight);
                 c.FillRoundedRect(b.x+32,b.y+8,100,32,5,monthMode?s.accent:Hover(32,8,100,32)?hoverHighlight:s.selectedRow);
                 if(Hover(132,8,28,32))c.FillRoundedRect(b.x+132,b.y+8,28,32,5,hoverHighlight);
                 if(Hover(168,8,28,32))c.FillRoundedRect(b.x+168,b.y+8,28,32,5,hoverHighlight);
                 c.FillRoundedRect(b.x+196,b.y+8,128,32,5,yearMode?s.accent:Hover(196,8,128,32)?hoverHighlight:s.selectedRow);
                 if(Hover(324,8,32,32))c.FillRoundedRect(b.x+324,b.y+8,32,32,5,hoverHighlight);
-                text("‹", b.x+4, b.y, 28, 48, s.muted); text(months[monthValue-1], b.x+32, b.y, 100, 48, monthMode?s.surface:s.accent);
+                text("‹", b.x+4, b.y, 28, 48, s.muted); prominentText(months[monthValue-1], b.x+32, b.y, 100, 48, monthMode?s.surface:s.accent);
                 text("›", b.x+132, b.y, 28, 48, s.muted); text("‹", b.x+168, b.y, 28, 48, s.muted);
                 const std::string yearText=yearEditMode&&!yearDigits.empty()?yearDigits:std::to_string(yearValue);
                 if(yearEditMode&&yearDigits.empty())
@@ -139,7 +145,7 @@ namespace LWSUI
                     const float selectionWidth=Host()->MeasureText(yearText,128,false,Font()).width+4;
                     c.FillRoundedRect(b.x+260-selectionWidth/2,b.y+9,selectionWidth,30,3,s.accent);
                 }
-                text(yearText,b.x+196,b.y,128,48,yearMode||(yearEditMode&&yearDigits.empty())?s.surface:s.accent);
+                prominentText(yearText,b.x+196,b.y,128,48,yearMode||(yearEditMode&&yearDigits.empty())?s.surface:s.accent);
                 text("›", b.x+324, b.y, 28, 48, s.muted);
                 c.Line(b.x,b.y+48,b.x+b.width,b.y+48,1,s.line);
                 // Month/year panels cover this part of the parent view. Avoid
@@ -151,7 +157,7 @@ namespace LWSUI
                     const int currentMonth=now.tm_year+1900==yearValue?now.tm_mon+1:0;
                     c.Fill(px,py,MonthPanelWidth,MonthPanelHeight,s.surface);
                     c.StrokeRoundedRect(px+.5f,py+.5f,MonthPanelWidth-1,MonthPanelHeight-1,3,s.borderWidth,s.line);
-                    for(int row=0;row<6;++row){int monthIndex=monthScroll+row;if(monthIndex>=int(months.size()))continue;bool selected=monthIndex+1==monthValue;bool current=monthIndex+1==currentMonth;float y=py+4+row*40;if(selected)c.FillRoundedRect(px+6,y+2,MonthPanelWidth-38,34,4,s.accent);else if(Hover(MonthPanelX+6,MonthPanelY+6+row*40,MonthPanelWidth-38,34))c.FillRoundedRect(px+6,y+2,MonthPanelWidth-38,34,4,hoverHighlight);else if(current)c.FillRoundedRect(px+9,y+5,MonthPanelWidth-44,28,4,currentHighlight);text(std::to_string(monthIndex+1)+"  "+months[monthIndex],px+12,y,MonthPanelWidth-50,38,selected?s.surface:s.foreground);}
+                    for(int row=0;row<6;++row){int monthIndex=monthScroll+row;if(monthIndex>=int(months.size()))continue;bool selected=monthIndex+1==monthValue;bool current=monthIndex+1==currentMonth;float y=py+4+row*40;if(selected)c.FillRoundedRect(px+6,y+2,MonthPanelWidth-38,34,4,s.accent);else if(Hover(MonthPanelX+6,MonthPanelY+6+row*40,MonthPanelWidth-38,34))c.FillRoundedRect(px+6,y+2,MonthPanelWidth-38,34,4,hoverHighlight);else if(current)c.FillRoundedRect(px+9,y+5,MonthPanelWidth-44,28,4,currentHighlight);prominentText(std::to_string(monthIndex+1)+"  "+months[monthIndex],px+12,y,MonthPanelWidth-50,38,selected?s.surface:s.foreground);}
                     DrawScrollbar(c,px+MonthPanelWidth-22,py+6,8,240,6,12,monthScroll,s);
                 }
                 else if (yearMode)
@@ -160,11 +166,12 @@ namespace LWSUI
                     const int currentYear=now.tm_year+1900;
                     c.Fill(px,py,YearPanelWidth,YearPanelHeight,s.surface);
                     c.StrokeRoundedRect(px+.5f,py+.5f,YearPanelWidth-1,YearPanelHeight-1,3,s.borderWidth,s.line);
-                    for(int i=0;i<7;++i){int year=yearScroll+i+1;bool selected=year==yearValue;bool current=year==currentYear;float y=py+8+i*32;if(selected)c.FillRoundedRect(px+6,y+2,YearPanelWidth-38,28,4,s.accent);else if(Hover(YearPanelX+6,YearPanelY+10+i*32,YearPanelWidth-38,28))c.FillRoundedRect(px+6,y+2,YearPanelWidth-38,28,4,hoverHighlight);else if(current)c.FillRoundedRect(px+9,y+5,YearPanelWidth-44,22,4,currentHighlight);text(std::to_string(year),px+10,y,YearPanelWidth-50,32,selected?s.surface:s.foreground);}
+                    for(int i=0;i<7;++i){int year=yearScroll+i+1;bool selected=year==yearValue;bool current=year==currentYear;float y=py+8+i*32;if(selected)c.FillRoundedRect(px+6,y+2,YearPanelWidth-38,28,4,s.accent);else if(Hover(YearPanelX+6,YearPanelY+10+i*32,YearPanelWidth-38,28))c.FillRoundedRect(px+6,y+2,YearPanelWidth-38,28,4,hoverHighlight);else if(current)c.FillRoundedRect(px+9,y+5,YearPanelWidth-44,22,4,currentHighlight);prominentText(std::to_string(year),px+10,y,YearPanelWidth-50,32,selected?s.surface:s.foreground);}
                     DrawScrollbar(c,px+YearPanelWidth-22,py+14,8,224,7,9999,yearScroll,s);
                 }
                 else
                 {
+                    const float dayRowHeight = CalendarDayRowHeight();
                     constexpr const char* weekdays[] = {"Su","Mo","Tu","We","Th","Fr","Sa"};
                     const int weekStart=int(picker.FirstDayOfWeek().c_encoding());
                     for(int col=0;col<7;++col) text(weekdays[(weekStart+col)%7],b.x+col*b.width/7,b.y+54,b.width/7,26,s.muted);
@@ -173,7 +180,9 @@ namespace LWSUI
                     int offset=(int(weekday{sys_days{first}}.c_encoding())-weekStart+7)%7;
                     int count=int(unsigned(year_month_day_last{std::chrono::year{yearValue},month_day_last{std::chrono::month{unsigned(monthValue)}}}.day()));
                     auto today=year_month_day{std::chrono::year{now.tm_year+1900},std::chrono::month{unsigned(now.tm_mon+1)},day{unsigned(now.tm_mday)}};
-                    for(int i=0;i<42;++i){int d=i-offset+1; if(d<1||d>count)continue; float x=b.x+(i%7)*b.width/7,y=b.y+80+(i/7)*31; bool selected=int(picker.Date().year())==yearValue&&unsigned(picker.Date().month())==unsigned(monthValue)&&unsigned(picker.Date().day())==unsigned(d);bool current=int(today.year())==yearValue&&unsigned(today.month())==unsigned(monthValue)&&unsigned(today.day())==unsigned(d);if(selected)c.FillRoundedRect(x+6,y+3,b.width/7-12,25,4,s.accent);else if(Hover(x-b.x,y-b.y,b.width/7,31))c.FillRoundedRect(x+6,y+3,b.width/7-12,25,4,hoverHighlight);else if(current)c.FillRoundedRect(x+9,y+6,b.width/7-18,19,9,currentHighlight);text(std::to_string(d),x,y,b.width/7,31,selected?s.surface:s.foreground);}
+                    auto dayFont = Font();
+                    dayFont.size *= 1.05f;
+                    for(int i=0;i<42;++i){int d=i-offset+1; if(d<1||d>count)continue; float x=b.x+(i%7)*b.width/7,y=b.y+80+(i/7)*dayRowHeight; bool selected=int(picker.Date().year())==yearValue&&unsigned(picker.Date().month())==unsigned(monthValue)&&unsigned(picker.Date().day())==unsigned(d);bool current=int(today.year())==yearValue&&unsigned(today.month())==unsigned(monthValue)&&unsigned(today.day())==unsigned(d);if(selected)c.FillRoundedRect(x+6,y+2,b.width/7-12,dayRowHeight-4,4,s.accent);else if(Hover(x-b.x,y-b.y,b.width/7,dayRowHeight))c.FillRoundedRect(x+6,y+2,b.width/7-12,dayRowHeight-4,4,hoverHighlight);else if(current)c.FillRoundedRect(x+9,y+5,b.width/7-18,dayRowHeight-10,9,currentHighlight);c.CenteredText(std::to_string(d),x,y,b.width/7,dayRowHeight,selected?s.surface:s.foreground,dayFont);}
                 }
                 if(timeMode){DrawTimeColumns(c,now);DrawTimeButtons(c);}
                 if(!monthMode&&!yearMode)
@@ -212,13 +221,15 @@ namespace LWSUI
                         const float caretX=left+(picker.editCaretPosition_?textWidth:0);
                         c.Line(caretX,y+9,caretX,y+31,2,s.surface);
                     }
-                    c.CenteredText(time.format,x+time.formatX,y,time.formatWidth,40,s.accent,time.formatFont);
+                    auto formatFont = time.formatFont;
+                    formatFont.size *= 1.15f;
+                    c.CenteredText(time.format,x+time.formatX,y,time.formatWidth,40,s.accent,formatFont);
                 }
                 c.Line(b.x,b.y+310,b.x+b.width,b.y+310,1,s.line);
                 c.FillRoundedRect(b.x+8,b.y+315,80,30,5,s.selectedRow);
                 c.StrokeRoundedRect(b.x+250.5f,b.y+315.5f,64,29,5,s.borderWidth,s.line);
                 c.FillRoundedRect(b.x+320,b.y+315,52,30,5,s.accent);
-                text("Today",b.x+8,b.y+312,80,36,s.accent); text("Cancel",b.x+250,b.y+312,65,36,s.foreground); text("OK",b.x+320,b.y+312,54,36,s.surface);
+                prominentText("Today",b.x+8,b.y+312,80,36,s.accent); text("Cancel",b.x+250,b.y+312,65,36,s.foreground); text("OK",b.x+320,b.y+312,54,36,s.surface);
             }
             bool OnInput(const Input& e) override
             {
@@ -282,7 +293,7 @@ namespace LWSUI
                         for(int i=0;i<steps;++i)ScrollSelection(index,yearScroll,0,9998,7,direction);
                         yearValue=index+1;
                     }
-                    else if(!monthMode&&!yearMode&&!timeMode&&!yearEditMode&&e.y-b.y>=80&&e.y-b.y<266)
+                    else if(!monthMode&&!yearMode&&!timeMode&&e.y-b.y>=80&&e.y-b.y<80+6*CalendarDayRowHeight())
                     {
                         StepDay(direction>0?-1:1);
                     }
@@ -419,11 +430,17 @@ namespace LWSUI
                 if(timeMode&&y>=38&&y<234){int col=std::clamp(int(x/(b.width/4)),0,3),row=std::clamp(int((y-38)/28),0,6),index=col==3?row:scroll[col]+row;activeColumn=col;digits.clear();if(col<3){if(index<0||index>MaxTimeIndex(col))return true;SetTimeIndex(col,index);}else if(index<3)SetFormat(index);else return true;picker.Invalidate();Invalidate();return true;}
                 if(timeMode&&y>=242&&y<268){if(x>=20&&x<105){picker.hour_=picker.minute_=picker.second_=0;AlignTimeScroll();}else if(x>=145&&x<235){auto now=LocalNow();picker.hour_=now.tm_hour;picker.minute_=now.tm_min;picker.second_=now.tm_sec;AlignTimeScroll();}else if(x>=275&&x<360){timeMode=false;picker.manualEdit_=false;}picker.Invalidate();Invalidate();return true;}
                 if(y<48){if(IsArrow(x,y)){StartArrowRepeat(ArrowAt(x));return true;}else if(x<132){if(!monthMode){monthScroll=std::clamp(monthValue-3,0,6);selectorYear=yearValue;selectorMonth=monthValue;}monthMode=!monthMode;yearMode=timeMode=false;yearEditMode=false;}else if(x<324){if(e.clickCount>=2||yearEditMode){yearEditMode=false;yearDigits.clear();if(!yearMode){selectorYear=yearValue;selectorMonth=monthValue;digits.clear();}yearMode=true;monthMode=timeMode=false;yearScroll=std::clamp(yearValue-4,0,9992);}else{yearEditMode=true;yearDigits.clear();yearMode=monthMode=timeMode=false;picker.manualEdit_=false;picker.editDigits_.clear();picker.editCaretPosition_=1;}}Invalidate();return true;}
-                if(!monthMode&&!yearMode&&y>=80&&y<266){int col=std::clamp(int(x/(b.width/7)),0,6),row=int((y-80)/31),offset=(int(weekday{sys_days{year_month_day{std::chrono::year{yearValue},std::chrono::month{unsigned(monthValue)},day{1}}}}.c_encoding())-int(picker.FirstDayOfWeek().c_encoding())+7)%7;int d=row*7+col-offset+1;year_month_day candidate{std::chrono::year{yearValue},std::chrono::month{unsigned(monthValue)},day{unsigned(std::max(d,1))}};if(d>0&&candidate.ok())picker.date_=candidate;picker.Invalidate();Invalidate();return true;}
+                if(!monthMode&&!yearMode&&y>=80&&y<80+6*CalendarDayRowHeight()){const float dayRowHeight=CalendarDayRowHeight();int col=std::clamp(int(x/(b.width/7)),0,6),row=int((y-80)/dayRowHeight),offset=(int(weekday{sys_days{year_month_day{std::chrono::year{yearValue},std::chrono::month{unsigned(monthValue)},day{1}}}}.c_encoding())-int(picker.FirstDayOfWeek().c_encoding())+7)%7;int d=row*7+col-offset+1;year_month_day candidate{std::chrono::year{yearValue},std::chrono::month{unsigned(monthValue)},day{unsigned(std::max(d,1))}};if(d>0&&candidate.ok())picker.date_=candidate;picker.Invalidate();Invalidate();return true;}
                 if(y>=310){if(x<95){auto now=LocalNow();picker.date_=year_month_day{std::chrono::year{now.tm_year+1900},std::chrono::month{unsigned(now.tm_mon+1)},day{unsigned(now.tm_mday)}};yearValue=int(picker.date_.year());monthValue=int(unsigned(picker.date_.month()));picker.Invalidate();}else if(x>=315){picker.ClosePopups(EditPhase::Commit);return true;}else if(x>=235){picker.ClosePopups(EditPhase::Cancel);return true;}Invalidate();return true;}
                 return true;
             }
           private:
+            float CalendarDayRowHeight() const
+            {
+                auto dayFont = Font();
+                dayFont.size *= 1.05f;
+                return std::min(31.f, std::max(1.f, dayFont.size * 2.4f));
+            }
             bool Hover(float x,float y,float width,float height) const
             { return hoverValid_&&hoverX_>=x&&hoverX_<x+width&&hoverY_>=y&&hoverY_<y+height; }
             void SetHover(float x,float y)
@@ -502,13 +519,15 @@ namespace LWSUI
                 row.hour=hour;row.minute=minute;row.second=second;
                 row.format=format;
                 row.font=Font();row.font.size*=1.3f;row.font.weight=600;
-                row.formatFont=Font();row.formatFont.size*=.85f;row.formatFont.weight=600;
-                row.hourWidth=TextWidth("00",row.font)+10;row.minuteWidth=row.secondWidth=row.hourWidth;
+                row.formatFont=Font();row.formatFont.size*=.85f*1.15f;row.formatFont.weight=600;
+                const float spacingScale=Font().size/16.f;
+                row.gap=3*spacingScale;
+                row.hourWidth=TextWidth("00",row.font)+10*spacingScale;row.minuteWidth=row.secondWidth=row.hourWidth;
                 row.colonWidth=TextWidth(":",row.font);
                 row.minuteX=row.hourWidth+2*row.gap+row.colonWidth;
                 row.secondX=row.minuteX+row.hourWidth+2*row.gap+row.colonWidth;
                 row.formatX=row.secondX+row.hourWidth+row.gap;
-                row.formatWidth=TextWidth(format,row.formatFont)+14;
+                row.formatWidth=TextWidth(format,row.formatFont)+14*spacingScale;
                 row.start=(Bounds().width-row.formatX-row.formatWidth)/2;
                 return row;
             }
@@ -678,7 +697,11 @@ namespace LWSUI
     { if(!value.ok())throw std::invalid_argument("Invalid first day of week");firstDayOfWeek_=value;Invalidate(); }
     void DateTimePicker::SetValue(std::chrono::year_month_day date,int hour,int minute,int second,bool twelveHour)
     { if(!date.ok()||int(date.year())<1||int(date.year())>9999||hour<0||hour>23||minute<0||minute>59||second<0||second>59)throw std::invalid_argument("Invalid date-time value");date_=date;hour_=hour;minute_=minute;second_=second;twelveHour_=twelveHour;manualEdit_=false;editDigits_.clear();editCleared_=false;editCaretPosition_=1;Invalidate(); }
-    Size DateTimePicker::OnMeasure(Size a){return {a.width,std::max(32.f,Style().menuRowHeight)};}
+    Size DateTimePicker::OnMeasure(Size a)
+    {
+        const float lineHeight=Host()?Host()->MeasureText("Mg",10000,false,Font()).height:Font().size*1.4f;
+        return {a.width,std::max(Style().menuRowHeight,lineHeight+2*Style().labelPadding)};
+    }
     void DateTimePicker::OnRender(Canvas& c){auto b=Bounds();c.FillRoundedRect(b.x,b.y,b.width,b.height,CornerRadius(),Style().surface);c.StrokeRoundedRect(b.x+.5f,b.y+.5f,b.width-1,b.height-1,CornerRadius(),Style().borderWidth,Style().line);char value[80];const int shown=twelveHour_?(hour_%12?hour_%12:12):hour_;std::snprintf(value,sizeof(value),"%04d-%02u-%02u %02d:%02d:%02d %s",int(date_.year()),unsigned(date_.month()),unsigned(date_.day()),shown,minute_,second_,twelveHour_?(hour_<12?"AM":"PM"):"24H");DrawText(c,value,b.x+Style().textPadding,b.y,b.width-2*Style().textPadding,b.height,Foreground());}
     bool DateTimePicker::OnInput(const Input& e)
     {
