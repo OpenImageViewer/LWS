@@ -10,6 +10,10 @@ SetText is silent and bypasses the filter. It resets the draft and semantic vali
 
 SetInputMask returns an expected result. Installing a mask is transactional and requires a single-line TextBox and a compatible current value. An empty pattern removes the mask. Patterns use printable ASCII, with 0 for a digit, A for an ASCII letter, and X for an ASCII letter or digit. Other characters are literals. A backslash escapes a token or literal. Underscore is reserved for empty slots.
 
+Underscore is the default empty-slot placeholder. Pass a second pattern to use
+custom slot placeholders; literal characters must match the mask, for example:
+`field.SetInputMask("00/00/0000 00:00:00", "dd/MM/yyyy HH:mm:ss")`.
+
 The editing buffer contains the full display, including persistent underscore placeholders and automatic literals. Text and edit events omit placeholders. UnmaskedText returns only entered slot characters. Empty masks report an empty Text even though their display contains literals. MaskComplete reports whether every slot is filled. A nonempty incomplete value cannot commit. Empty values can commit unless a semantic validator rejects them.
 
 Typing overwrites slots. Backspace and Delete clear slots without shifting later fields. Paste accepts raw slot characters or matching separators. Invalid characters, incorrect separators, and excess input reject the entire operation. Copy excludes placeholders. Masked values with cleared interior slots retain their display positions while editing, but Text and UnmaskedText are compact value projections rather than a lossless draft serialization.

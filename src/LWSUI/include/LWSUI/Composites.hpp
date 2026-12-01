@@ -375,6 +375,56 @@ namespace LWSUI
         LWSUI::Event<void()>::Connection browse_;
         LWSUI::Event<void(const std::string&, EditPhase)>::Connection edit_;
     };
+    class DateTimePicker : public Control
+    {
+      public:
+        DateTimePicker();
+        ~DateTimePicker() override;
+        void SetValue(std::chrono::year_month_day date, int hour = 12, int minute = 0, int second = 0, bool twelveHour = true);
+        std::chrono::year_month_day Date() const { return date_; }
+        int Hour() const { return hour_; }
+        int Minute() const { return minute_; }
+        int Second() const { return second_; }
+        bool TwelveHour() const { return twelveHour_; }
+        std::chrono::weekday FirstDayOfWeek() const { return firstDayOfWeek_; }
+        void SetFirstDayOfWeek(std::chrono::weekday value);
+        LWSUI::Event<void(EditPhase)> OnEdit;
+        // Keep the popup open when focus moves outside this picker.
+        bool closeOnFocusLoss = false;
+        bool wrapScroll = false;
+      protected:
+        Size OnMeasure(Size available) override;
+        void OnRender(Canvas&) override;
+        bool OnInput(const Input&) override;
+        void OnDetach() override;
+        bool Focusable() const override { return true; }
+      public:
+        void Open();
+        // Open below an external field in this control's host.
+        void OpenAt(Rect anchor);
+        void OpenAt(Control& owner, Rect anchor);
+        void ClosePopups(EditPhase phase = EditPhase::Cancel);
+        void BeginManualEdit(int field);
+      private:
+        friend class DateTimePopup;
+        bool SetTypedTimeValue(int column, int value);
+        bool InputTimeDigit(char ch);
+        bool HasOpenPopup() const;
+        std::chrono::year_month_day date_{std::chrono::year{2010}, std::chrono::May, std::chrono::day{15}};
+        int hour_ = 12, minute_ = 0, second_ = 0;
+        bool twelveHour_ = true;
+        std::chrono::weekday firstDayOfWeek_;
+        std::chrono::year_month_day openingDate_{std::chrono::year{2010}, std::chrono::May, std::chrono::day{15}};
+        int openingHour_ = 12, openingMinute_ = 0, openingSecond_ = 0;
+        bool openingTwelveHour_ = true;
+        int editColumn_ = 0;
+        int editCaretPosition_ = 1;
+        std::string editDigits_;
+        bool editCleared_ = false;
+        bool manualEdit_ = false;
+        struct PopupState;
+        std::unique_ptr<PopupState> popupState_;
+    };
 }  // namespace LWSUI
 
 #include <LWSUI/SliderValue.hpp>

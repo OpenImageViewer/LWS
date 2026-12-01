@@ -73,7 +73,7 @@ namespace LWSUI
         {
             auto selected = text_.substr(first, std::max(caret_, anchor_) - first);
             if (mask_)
-                std::erase(selected, '_');
+                mask_->RemovePrompts(selected, first);
             LWS::SetClipboardText(Host()->Window(), selected);
         }
     }
@@ -195,7 +195,7 @@ namespace LWSUI
         dynamicExplicit_ = committedDynamicExplicit_ = explicitProfile;
         caretUpstream_ = false;
         preferredX_.reset();
-        caret_ = anchor_ = mask_ && text_.find('_') != text_.npos ? mask_->Next(text_.find('_')) : text_.size();
+        caret_ = anchor_ = mask_ ? mask_->FirstEmpty(text_) : text_.size();
         editing_ = caretScrollPending_ = false;
         selecting_ = false;
         blockedDepartureFeedback_ = false;
@@ -339,9 +339,13 @@ namespace LWSUI
     }
     std::expected<void, std::string> TextBox::SetInputMask(std::string_view pattern)
     {
+        return SetInputMask(pattern, {});
+    }
+    std::expected<void, std::string> TextBox::SetInputMask(std::string_view pattern, std::string_view placeholders)
+    {
         if (mode_ != TextBoxMode::SingleLine)
             return std::unexpected("Masks require a single-line TextBox");
-        auto parsed = internal::InputMask::Parse(pattern);
+        auto parsed = internal::InputMask::Parse(pattern, placeholders);
         if (!parsed)
             return std::unexpected(parsed.error());
         auto formatted = pattern.empty() ? std::expected<std::string, std::string>(Text()) : parsed->Format(Text());
@@ -401,7 +405,7 @@ namespace LWSUI
     {
         if (dynamicMask_)
             return dynamicMask_->Complete(text_);
-        return !mask_ || text_.find('_') == text_.npos;
+        return !mask_ || mask_->FirstEmpty(text_) == text_.size();
     }
     std::string TextBox::InputFeedback() const
     {
@@ -466,7 +470,7 @@ namespace LWSUI
         {
             auto selected = text_.substr(first, last - first);
             if (mask_)
-                std::erase(selected, '_');
+                mask_->RemovePrompts(selected, first);
             if (!Host() || LWS::SetClipboardText(Host()->Window(), selected) != LWS::ClipboardResult::Success)
                 return false;
         }
@@ -526,7 +530,7 @@ namespace LWSUI
         committedDynamicExplicit_ = dynamicExplicit_;
         caretUpstream_ = false;
         preferredX_.reset();
-        caret_ = anchor_ = mask_ && text_.find('_') != text_.npos ? mask_->Next(text_.find('_')) : text_.size();
+        caret_ = anchor_ = mask_ ? mask_->FirstEmpty(text_) : text_.size();
         UpdateGeometry(true);
         Invalidate(sizeToContent);
         return true;

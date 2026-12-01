@@ -243,6 +243,7 @@ namespace LWSUI
             Invalidate();
         }
         std::expected<void, std::string> SetInputMask(std::string_view pattern);
+        std::expected<void, std::string> SetInputMask(std::string_view pattern, std::string_view placeholders);
         std::expected<void, std::string> SetInputMask(const DynamicMaskDefinition& definition);
         std::string UnmaskedText() const;
         bool MaskComplete() const;

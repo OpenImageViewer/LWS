@@ -490,6 +490,14 @@ namespace LWSUI
     bool UIHost::Focus(Control* c)
     {
         if (c && (c->Host() != this || !Available(c))) return false;
+        const auto requested = c ? c->Handle() : ControlHandle{};
+        if (popup_ && popupCloseOnFocusLoss_ && !internal::IsWithin(c, popupOwner_.Get()) && !InPopup(c))
+            ClosePopup(EditPhase::Cancel);
+        if (requested)
+        {
+            c = requested.Get();
+            if (!c || c->Host() != this || !Available(c)) return false;
+        }
         if (c == focus_.Get()) return true;
         const auto nextHandle = c ? c->Handle() : ControlHandle{};
         const auto previous = focus_;
@@ -550,7 +558,7 @@ namespace LWSUI
             hover_ = {};
     }
     bool UIHost::OpenPopup(Control& owner, std::unique_ptr<Control> popup, Rect bounds,
-                           std::function<void(EditPhase)> closed, bool modal)
+                           std::function<void(EditPhase)> closed, bool modal, PopupOptions options)
     {
         if (!popup || owner.Host() != this)
             return false;
@@ -577,6 +585,8 @@ namespace LWSUI
         popup_->SetHighlightPattern(std::string(owner.HighlightPattern()));
         popup_->Attach(this, nullptr);
         popupClosed_ = std::move(closed);
+        popupAllowsOutsideInput_ = options.allowOutsideInput;
+        popupCloseOnFocusLoss_ = options.closeOnFocusLoss;
         auto size = window_.GetClientAreaMetrics().logical;
         float w = float(size.x), h = float(size.y);
         bounds.width = std::min(bounds.width, w);
@@ -623,6 +633,8 @@ namespace LWSUI
             Rect bounds;
             std::function<void(EditPhase)> closed;
             bool modal = false;
+            bool allowOutsideInput = false;
+            bool closeOnFocusLoss = false;
             std::function<void()> selected;
         };
         auto state = std::make_shared<Suspended>();
@@ -696,6 +708,8 @@ namespace LWSUI
         state->bounds = popupBounds_;
         state->closed = std::move(popupClosed_);
         state->modal = popupModal_;
+        state->allowOutsideInput = popupAllowsOutsideInput_;
+        state->closeOnFocusLoss = popupCloseOnFocusLoss_;
         popupOwner_ = {};
         focus_ = {};
         const auto restore = [this, state, kind]
@@ -706,6 +720,8 @@ namespace LWSUI
             popupBounds_ = state->bounds;
             popupClosed_ = std::move(state->closed);
             popupModal_ = state->modal;
+            popupAllowsOutsideInput_ = state->allowOutsideInput;
+            popupCloseOnFocusLoss_ = state->closeOnFocusLoss;
             focus_ = kind == DialogKind::Information ? ControlHandle{} : state->focus;
             if (auto* control = focus_.Get()) control->Dispatch({InputKind::Focus});
             Invalidate(true);
@@ -747,6 +763,8 @@ namespace LWSUI
         popup_->Attach(nullptr, nullptr);
         retired_.push_back(std::move(popup_));
         popupOwner_ = {};
+        popupAllowsOutsideInput_ = false;
+        popupCloseOnFocusLoss_ = false;
         if (owner)
         {
             Focus(owner.Get());
@@ -1001,10 +1019,11 @@ namespace LWSUI
     {
         if (popup_)
             if (auto* hit = popup_->HitTest(x, y)) return hit;
+        const bool outsidePopup = popup_ && popupAllowsOutsideInput_ && !popupBounds_.Contains(x, y);
         auto* hit = menuBar_ ? menuBar_->HitContent(x, y) : nullptr;
         if (!hit && root_) hit = root_->HitTest(x, y);
         if (!hit && menuBar_ && menuBar_->Bounds().Contains(x, y)) hit = menuBar_.get();
-        return hit && Available(hit) && (!popup_ || hit->allowDuringPopup) ? hit : nullptr;
+        return hit && Available(hit) && (!popup_ || hit->allowDuringPopup || outsidePopup) ? hit : nullptr;
     }
     bool UIHost::Route(Input input)
     {
@@ -1090,7 +1109,7 @@ namespace LWSUI
             {
                 if (popup_ && !target)
                 {
-                    if (!popupModal_)
+                    if (!popupModal_ && !popupAllowsOutsideInput_)
                         ClosePopup();
                     return true;
                 }
@@ -1107,7 +1126,7 @@ namespace LWSUI
             // Logical focus can survive disabling a control; unavailable ancestry cannot receive input.
             if (target && (target->Host() != this || !Available(target)))
                 target = nullptr;
-            if (popup_ && !InPopup(target))
+            if (popup_ && !InPopup(target) && !popupAllowsOutsideInput_)
                 target = popup_.get();
             if (input.kind == InputKind::KeyDown && input.key == LWS::KeyCode::Tab)
             {
@@ -1217,6 +1236,7 @@ namespace LWSUI
         }
         if (std::holds_alternative<LWS::EventFocusLost>(event))
         {
+            if (popup_ && popupCloseOnFocusLoss_) ClosePopup(EditPhase::Cancel);
             if (menuSession_)
                 menuSession_->FocusLost();
             CloseContextMenu();

@@ -444,6 +444,23 @@ TEST_CASE("Fixed masks insert literals and clear slots without shifting fields",
     REQUIRE_FALSE(multiline.SetInputMask("00"));
 }
 
+TEST_CASE("Fixed masks accept slot-specific placeholder characters", "[ui][text][mask]")
+{
+    TextBox text;
+    REQUIRE(text.SetInputMask("00/00/0000 00:00:00", "dd/MM/yyyy HH:mm:ss"));
+    REQUIRE(text.Dispatch({.kind = InputKind::Text, .text = "01022024235958"}));
+    REQUIRE(text.Text() == "01/02/2024 23:59:58");
+    REQUIRE(text.UnmaskedText() == "01022024235958");
+    REQUIRE(text.MaskComplete());
+    REQUIRE_FALSE(text.SetInputMask("00/00", "dd-yy"));
+    REQUIRE_FALSE(text.SetInputMask("00/00", "0_/00"));
+
+    TextBox escaped;
+    REQUIRE(escaped.SetInputMask("00\\-00", "dd-dd"));
+    REQUIRE(escaped.Dispatch({.kind = InputKind::Text, .text = "1234"}));
+    REQUIRE(escaped.Text() == "12-34");
+}
+
 TEST_CASE("Rejected TextBox input paints the error underline", "[ui][text][filter][render]")
 {
     TextEnvironment env("12", {260, 100}, TextBoxMode::SingleLine);

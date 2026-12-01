@@ -1156,6 +1156,10 @@ namespace LWSUI::demo
                                              state.color = value;
                                              Refresh();
                                          });
+            auto& dateTime = SampleControl(ExampleCard(*list, "DateTimePicker",
+                                                        "Choose a calendar date and edit hour, minute, seconds, and time format."),
+                                           "DateTimePicker", std::make_unique<DateTimePicker>(), true);
+            controls.connections.Connect(dateTime.OnEdit, [this](EditPhase) { Log("Date-time selection updated"); });
             file = &SampleControl(ExampleCard(*list, "FilePicker",
                                               "Edit an existing file path, click Browse, or press F4. The selected "
                                               "file is never modified."),
@@ -1488,7 +1492,7 @@ namespace LWSUI::demo
     }
     bool Showcase::Verify()
     {
-        bool result = !impl_->failed && Samples().size() == 29;
+        bool result = !impl_->failed && Samples().size() == 30;
         for (const auto& sample : Samples())
             result = result && sample.control && sample.control->Host();
         result = result && impl_->fixed.window->GetClientAreaMetrics().logical == LWS::LogicalSize{240, 160};

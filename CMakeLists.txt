@@ -219,7 +219,7 @@ if(LWS_BUILD_UI)
         src/LWSUI/source/GridModel.cpp src/LWSUI/source/GridView.cpp src/LWSUI/source/GridEditors.cpp
         src/LWSUI/source/GridViewRender.cpp src/LWSUI/source/GridViewInput.cpp
         src/LWSUI/source/Primitives.cpp src/LWSUI/source/TextBox.cpp src/LWSUI/source/Slider.cpp src/LWSUI/source/Containers.cpp src/LWSUI/source/Layout.cpp
-        src/LWSUI/source/Composites.cpp src/LWSUI/source/Menu.cpp src/LWSUI/source/MenuWindowControls.cpp src/LWSUI/source/MenuContent.cpp)
+        src/LWSUI/source/Composites.cpp src/LWSUI/source/DateTimePicker.cpp src/LWSUI/source/Menu.cpp src/LWSUI/source/MenuWindowControls.cpp src/LWSUI/source/MenuContent.cpp)
     # Keep core-only consumers from building unused controls. Linking LWSUI still
     # builds it normally; standalone builds continue to include the library.
     if(NOT PROJECT_IS_TOP_LEVEL)
@@ -274,6 +274,9 @@ if(LWS_BUILD_UI)
             add_test(NAME LWSUISimpleExampleSmoke COMMAND $<TARGET_FILE:LWSUISimpleExample> --smoke)
             set_tests_properties(LWSUISimpleExampleSmoke PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE)
         endif()
+        add_executable(LWSUIDateTimePickerDemo src/LWSUI/demo/DateTimePickerDemo.cpp)
+        target_link_libraries(LWSUIDateTimePickerDemo PRIVATE LWSUI::LWSUI)
+        lwsui_configure_demo_executable(LWSUIDateTimePickerDemo)
         if(LWS_PLATFORM_WIN32)
             add_executable(LWSUISnappingDemo src/LWSUI/demo/SnappingDemo.cpp)
             target_link_libraries(LWSUISnappingDemo PRIVATE LWSUI::LWSUI dwmapi)

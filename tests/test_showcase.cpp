@@ -106,6 +106,7 @@ TEST_CASE("Showcase catalog binds every public control to the connected demo", "
                                               "NumericEdit<double>",
                                               "ColorPicker",
                                               "FilePicker",
+                                              "DateTimePicker",
                                               "StackPanel",
                                               "Panel",
                                               "DockPanel",

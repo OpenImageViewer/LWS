@@ -10,6 +10,11 @@ namespace LWSUI
         struct MenuSessionAccess;
         struct UIHostTestAccess;
     }
+    struct PopupOptions
+    {
+        bool allowOutsideInput = false;
+        bool closeOnFocusLoss = false;
+    };
     // Window must outlive host. The host owns root and popup trees; focus/capture
     // and popup owners are checked non-owning handles. Callbacks run on the UI thread.
     class UIHost
@@ -60,8 +65,11 @@ namespace LWSUI
         bool HasFocusWithin(const Control& control) const;
         bool HasHoverWithin(const Control& control) const;
         // Replacement can fail if the current popup rejects committed closure.
+        // Allows outside controls to receive input without dismissing the overlay.
         bool OpenPopup(Control& owner, std::unique_ptr<Control> popup, Rect bounds,
-                       std::function<void(EditPhase)> closed = {}, bool modal = false);
+                       std::function<void(EditPhase)> closed = {}, bool modal = false,
+                       PopupOptions options = {});
+        void SetPopupCloseOnFocusLoss(bool value) { popupCloseOnFocusLoss_ = value; }
         void ClosePopup(EditPhase phase = EditPhase::Commit);
         bool HasPopupWithin(const Control& control) const;
         bool ShowContextMenu(Control& owner, const ContextMenuRequest&, std::vector<ContextMenuItem> items);
@@ -151,7 +159,7 @@ namespace LWSUI
         ControlHandle contextMenuOwner_, blockedDepartureField_;
         InvalidEditPolicy invalidEditPolicy_ = InvalidEditPolicy::KeepInvalid;
         bool suppressPointerRelease_ = false;
-        bool popupModal_ = false, cursorApplied_ = false;
+        bool popupModal_ = false, popupAllowsOutsideInput_ = false, popupCloseOnFocusLoss_ = false, cursorApplied_ = false;
         std::optional<DialogKind> dialogKind_;
         LWS::CursorShape cursorShape_ = LWS::CursorShape::Arrow;
         std::vector<std::pair<ControlHandle, std::function<void(Control&)>>> deferred_;
