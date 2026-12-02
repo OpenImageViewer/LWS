@@ -21,11 +21,16 @@ namespace LWSUI
         if (FAILED(hr))
             throw std::runtime_error("UI drawing failed (HRESULT " + std::to_string(static_cast<uint32_t>(hr)) + ")");
     }
+    static int Utf16Length(std::string_view text)
+    {
+        return text.empty() ? 0 : MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()),
+                                                       nullptr, 0);
+    }
     static std::wstring Wide(std::string_view text)
     {
-        if (text.empty())
+        const int n = Utf16Length(text);
+        if (!n)
             return {};
-        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0);
         std::wstring s(n, L'\0');
         MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), s.data(), n);
         return s;
@@ -202,14 +207,14 @@ namespace LWSUI
         // Glyph advances and the rendering transform remain unchanged.
         x = float(std::round(double(x) * scale_.x) / scale_.x);
         y = float(std::round(double(y) * scale_.y) / scale_.y);
-        const auto wide = Wide(text);
-        Check(layout->SetDrawingEffect(nullptr, {0, UINT32(wide.size())}));
+        const DWRITE_TEXT_RANGE entireText{0, UINT32(Utf16Length(text))};
+        Check(layout->SetDrawingEffect(nullptr, entireText));
         // Apply spans in order: selection ranges supplied last override search colors.
         // Range geometry comes from the complete shaped layout, including wrapped/bidi runs.
         for (const auto& span : spans)
         {
-            auto first = Wide(text.substr(0, span.offset)).size();
-            auto length = Wide(text.substr(span.offset, span.length)).size();
+            const auto first = Utf16Length(text.substr(0, span.offset));
+            const auto length = Utf16Length(text.substr(span.offset, span.length));
             UINT32 count = 0;
             layout->HitTestTextRange(UINT32(first), UINT32(length), x, y, nullptr, 0, &count);
             std::vector<DWRITE_HIT_TEST_METRICS> rectangles(count);
@@ -224,7 +229,7 @@ namespace LWSUI
             Check(layout->SetDrawingEffect(highlight.Get(), {UINT32(first), UINT32(length)}));
         }
         impl_->target->DrawTextLayout(D2D1::Point2F(x, y), layout.Get(), brush.Get());
-        Check(layout->SetDrawingEffect(nullptr, {0, UINT32(wide.size())}));
+        Check(layout->SetDrawingEffect(nullptr, entireText));
     }
     void Canvas::Line(float x1, float y1, float x2, float y2, float thickness, LLUtils::Color color)
     {
@@ -269,10 +274,14 @@ namespace LWSUI
     }
     float Canvas::Measure(std::string_view text, const FontSpec& font)
     {
-        auto layout = impl_->Layout(text, 100000, 100000, font, false);
+        return MeasureText(text, 100000, font, false).width;
+    }
+    Size Canvas::MeasureText(std::string_view text, float width, const FontSpec& font, bool wrap)
+    {
+        auto layout = impl_->Layout(text, width, 100000, font, wrap);
         DWRITE_TEXT_METRICS metrics{};
         Check(layout->GetMetrics(&metrics));
-        return metrics.widthIncludingTrailingWhitespace;
+        return {metrics.widthIncludingTrailingWhitespace, metrics.height};
     }
     size_t Canvas::HitTestText(std::string_view text, float x, const FontSpec& font)
     {
@@ -288,10 +297,10 @@ namespace LWSUI
     float Canvas::Caret(std::string_view text, size_t byteOffset, const FontSpec& font)
     {
         auto layout = impl_->Layout(text, 100000, 100000, font, false);
-        auto prefix = Wide(text.substr(0, byteOffset));
+        const auto position = Utf16Length(text.substr(0, byteOffset));
         float x = 0, y = 0;
         DWRITE_HIT_TEST_METRICS metrics{};
-        Check(layout->HitTestTextPosition(UINT32(prefix.size()), false, &x, &y, &metrics));
+        Check(layout->HitTestTextPosition(UINT32(position), false, &x, &y, &metrics));
         return x;
     }
     std::vector<TextLine> Canvas::TextLines(std::string_view text, float width, const FontSpec& font)
@@ -302,16 +311,24 @@ namespace LWSUI
         std::vector<DWRITE_LINE_METRICS> metrics(count);
         Check(layout->GetLineMetrics(metrics.data(), count, &count));
         const auto wide = Wide(text);
-        const auto byteOffset = [&](size_t offset)
-        { return size_t(WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(offset), nullptr, 0, nullptr, nullptr)); };
+        std::wstring_view remaining(wide);
+        const auto consume = [&](size_t units) -> size_t
+        {
+            if (!units)
+                return 0;
+            const int bytes = WideCharToMultiByte(CP_UTF8, 0, remaining.data(), int(units), nullptr, 0, nullptr, nullptr);
+            remaining.remove_prefix(units);
+            return size_t(bytes);
+        };
         std::vector<TextLine> lines;
-        size_t offset = 0;
+        lines.reserve(count);
+        size_t byteOffset = 0;
         float y = 0;
         for (const auto& line : metrics)
         {
-            const auto first = byteOffset(offset);
-            lines.push_back({{first, byteOffset(offset + line.length - line.newlineLength) - first}, y, line.height});
-            offset += line.length;
+            const auto contentBytes = consume(line.length - line.newlineLength);
+            lines.push_back({{byteOffset, contentBytes}, y, line.height});
+            byteOffset += contentBytes + consume(line.newlineLength);
             y += line.height;
         }
         return lines;
@@ -334,19 +351,16 @@ namespace LWSUI
         position.offset = std::min(position.offset, text.size());
         const bool trailing = position.upstream && position.offset && text[position.offset - 1] != '\n';
         const auto offset = trailing ? PreviousCharacter(text, position.offset) : position.offset;
-        const auto prefix = Wide(text.substr(0, offset));
+        const auto utf16Offset = Utf16Length(text.substr(0, offset));
         TextCaret result;
         DWRITE_HIT_TEST_METRICS metrics{};
-        Check(layout->HitTestTextPosition(UINT32(prefix.size()), trailing, &result.x, &result.y, &metrics));
+        Check(layout->HitTestTextPosition(UINT32(utf16Offset), trailing, &result.x, &result.y, &metrics));
         result.height = metrics.height;
         return result;
     }
     float Canvas::TextHeight(std::string_view text, float width, const FontSpec& font, bool wrap)
     {
-        auto layout = impl_->Layout(text, width, 100000, font, wrap);
-        DWRITE_TEXT_METRICS metrics{};
-        Check(layout->GetMetrics(&metrics));
-        return metrics.height;
+        return MeasureText(text, width, font, wrap).height;
     }
     void Canvas::Clip(float x, float y, float width, float height)
     {

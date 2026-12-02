@@ -88,6 +88,15 @@ namespace LWS
             }
             for (int y = 0; y < scaledHeight; ++y)
             {
+                auto* target = reinterpret_cast<uint8_t*>(pixels.get()) +
+                               (static_cast<size_t>(y + offsetY) * width + offsetX) * 4U;
+                if (!horizontal && alpha == 0)
+                {
+                    // Unscaled premultiplied pixels are already the result over a transparent background.
+                    const size_t rowBytes = static_cast<size_t>(fWidth) * 4U;
+                    std::memcpy(target, fPixels.get() + static_cast<size_t>(y) * rowBytes, rowBytes);
+                    continue;
+                }
                 const double sourceY = std::clamp((y + 0.5) / scale - 0.5, 0.0, static_cast<double>(fHeight - 1));
                 const uint32_t y0 = static_cast<uint32_t>(sourceY);
                 const uint32_t y1 = std::min(y0 + 1, fHeight - 1);
@@ -96,8 +105,6 @@ namespace LWS
                                      static_cast<size_t>(y0) * fWidth * 4U;
                 const auto* bottomRow = reinterpret_cast<const uint8_t*>(fPixels.get()) +
                                         static_cast<size_t>(y1) * fWidth * 4U;
-                auto* target = reinterpret_cast<uint8_t*>(pixels.get()) +
-                               (static_cast<size_t>(y + offsetY) * width + offsetX) * 4U;
                 for (int x = 0; x < scaledWidth; ++x, target += 4)
                 {
                     std::array<uint8_t, 4> sourcePixel;
@@ -118,13 +125,11 @@ namespace LWS
                         }
                     }
                     const uint8_t inverseAlpha = 255U - sourcePixel[3];
-                    for (size_t channel = 0; channel < 3; ++channel)
+                    for (size_t channel = 0; channel < sourcePixel.size(); ++channel)
                     {
                         target[channel] = static_cast<uint8_t>(sourcePixel[channel] +
                                                                (backgroundPixel[channel] * inverseAlpha + 127U) / 255U);
                     }
-                    target[3] = static_cast<uint8_t>(sourcePixel[3] +
-                                                     (backgroundPixel[3] * inverseAlpha + 127U) / 255U);
                 }
             }
 

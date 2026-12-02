@@ -45,7 +45,8 @@ namespace LWSUI
         std::vector<std::byte> pixels;
         cairo_surface_t* surface = nullptr;
         cairo_t* context = nullptr;
-        std::map<std::tuple<std::string, float, FontSpec, bool>, std::shared_ptr<PangoLayout>> layouts;
+        using LayoutPtr = std::unique_ptr<PangoLayout, decltype(&g_object_unref)>;
+        std::map<std::tuple<std::string, float, FontSpec, bool>, LayoutPtr> layouts;
         ~Impl()
         {
             layouts.clear();
@@ -54,11 +55,12 @@ namespace LWSUI
             if (surface)
                 cairo_surface_destroy(surface);
         }
+        // Callers finish using the borrowed layout before the next cache lookup can evict it.
         PangoLayout* Layout(std::string_view text, float width, const FontSpec& font, bool wrap)
         {
             auto key = std::make_tuple(std::string(text), wrap ? width : 100000.f, font, wrap);
             if (auto found = layouts.find(key); found != layouts.end())
-                return static_cast<PangoLayout*>(g_object_ref(found->second.get()));
+                return found->second.get();
             // Bound memory with simple eviction. An LRU needs extra ownership and
             // recency bookkeeping; defer it until measured cache churn warrants it.
             if (layouts.size() > 512)
@@ -77,10 +79,8 @@ namespace LWSUI
                 pango_layout_set_width(layout, int(width * PANGO_SCALE));
                 pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
             }
-            layouts.emplace(std::move(key),
-                            std::shared_ptr<PangoLayout>(static_cast<PangoLayout*>(g_object_ref(layout)),
-                                                         [](PangoLayout* p) { g_object_unref(p); }));
-            return layout;
+            auto entry = layouts.emplace(std::move(key), LayoutPtr(layout, &g_object_unref));
+            return entry.first->second.get();
         }
     };
     Canvas::Canvas() : impl_(std::make_unique<Impl>()) {}
@@ -179,28 +179,31 @@ namespace LWSUI
             x += std::max(0.f, (width - float(ink.width) / PANGO_SCALE) / 2) - float(ink.x) / PANGO_SCALE;
             y += (height - float(ink.height) / PANGO_SCALE) / 2 - float(ink.y) / PANGO_SCALE;
         }
-        auto* attributes = pango_attr_list_new();
-        for (const auto& span : spans)
+        if (!spans.empty())
         {
-            auto add = [&](PangoAttribute* attribute)
+            auto* attributes = pango_attr_list_new();
+            for (const auto& span : spans)
             {
-                attribute->start_index = unsigned(span.offset);
-                attribute->end_index = unsigned(span.offset + span.length);
-                pango_attr_list_change(attributes, attribute);
-            };
-            auto f = span.foreground, b = span.background;
-            add(pango_attr_foreground_new(f.R() * 257, f.G() * 257, f.B() * 257));
-            add(pango_attr_foreground_alpha_new(f.A() * 257));
-            add(pango_attr_background_new(b.R() * 257, b.G() * 257, b.B() * 257));
-            add(pango_attr_background_alpha_new(b.A() * 257));
+                auto add = [&](PangoAttribute* attribute)
+                {
+                    attribute->start_index = unsigned(span.offset);
+                    attribute->end_index = unsigned(span.offset + span.length);
+                    pango_attr_list_change(attributes, attribute);
+                };
+                auto f = span.foreground, b = span.background;
+                add(pango_attr_foreground_new(f.R() * 257, f.G() * 257, f.B() * 257));
+                add(pango_attr_foreground_alpha_new(f.A() * 257));
+                add(pango_attr_background_new(b.R() * 257, b.G() * 257, b.B() * 257));
+                add(pango_attr_background_alpha_new(b.A() * 257));
+            }
+            pango_layout_set_attributes(layout, attributes);
+            pango_attr_list_unref(attributes);
         }
-        pango_layout_set_attributes(layout, attributes);
-        pango_attr_list_unref(attributes);
         cairo_set_source_rgba(impl_->context, color.R() / 255., color.G() / 255., color.B() / 255., color.A() / 255.);
         cairo_move_to(impl_->context, x, y);
         pango_cairo_show_layout(impl_->context, layout);
-        pango_layout_set_attributes(layout, nullptr);
-        g_object_unref(layout);
+        if (!spans.empty())
+            pango_layout_set_attributes(layout, nullptr);
     }
     void Canvas::Line(float x1, float y1, float x2, float y2, float thickness, LLUtils::Color color)
     {
@@ -260,11 +263,14 @@ namespace LWSUI
     }
     float Canvas::Measure(std::string_view text, const FontSpec& font)
     {
-        auto* layout = impl_->Layout(text, 100000, font, false);
-        int width = 0;
-        pango_layout_get_pixel_size(layout, &width, nullptr);
-        g_object_unref(layout);
-        return float(width);
+        return MeasureText(text, 100000, font, false).width;
+    }
+    Size Canvas::MeasureText(std::string_view text, float width, const FontSpec& font, bool wrap)
+    {
+        auto* layout = impl_->Layout(text, width, font, wrap);
+        int measuredWidth = 0, height = 0;
+        pango_layout_get_pixel_size(layout, &measuredWidth, &height);
+        return {float(measuredWidth), float(height)};
     }
     size_t Canvas::HitTestText(std::string_view text, float x, const FontSpec& font)
     {
@@ -272,7 +278,6 @@ namespace LWSUI
         int index = 0, trailing = 0;
         pango_layout_xy_to_index(layout, int(std::clamp(double(x) * PANGO_SCALE, double(INT_MIN), double(INT_MAX))), 0,
                                  &index, &trailing);
-        g_object_unref(layout);
         size_t offset = std::min(size_t(std::max(0, index)), text.size());
         while (trailing-- > 0 && offset < text.size())
             offset = NextCharacter(text, offset);
@@ -283,7 +288,6 @@ namespace LWSUI
         auto* layout = impl_->Layout(text, 100000, font, false);
         PangoRectangle strong{}, weak{};
         pango_layout_get_cursor_pos(layout, int(byteOffset), &strong, &weak);
-        g_object_unref(layout);
         return float(strong.x) / PANGO_SCALE;
     }
     std::vector<TextLine> Canvas::TextLines(std::string_view text, float width, const FontSpec& font)
@@ -305,7 +309,6 @@ namespace LWSUI
                              float(bounds.height) / PANGO_SCALE});
         } while (pango_layout_iter_next_line(iterator));
         pango_layout_iter_free(iterator);
-        g_object_unref(layout);
         return lines;
     }
     TextPosition Canvas::HitTestText(std::string_view text, float x, float y, float width, const FontSpec& font)
@@ -315,7 +318,6 @@ namespace LWSUI
         { return int(std::clamp(double(value) * PANGO_SCALE, double(INT_MIN), double(INT_MAX))); };
         int index = 0, trailing = 0;
         pango_layout_xy_to_index(layout, unit(x), unit(y), &index, &trailing);
-        g_object_unref(layout);
         size_t offset = std::min(size_t(std::max(0, index)), text.size());
         const bool upstream = trailing > 0;
         while (trailing-- > 0 && offset < text.size())
@@ -338,16 +340,11 @@ namespace LWSUI
         TextCaret caret{float(bounds.x + x) / PANGO_SCALE, float(bounds.y) / PANGO_SCALE,
                         float(bounds.height) / PANGO_SCALE};
         pango_layout_iter_free(iterator);
-        g_object_unref(layout);
         return caret;
     }
     float Canvas::TextHeight(std::string_view text, float width, const FontSpec& font, bool wrap)
     {
-        auto* layout = impl_->Layout(text, width, font, wrap);
-        int height = 0;
-        pango_layout_get_pixel_size(layout, nullptr, &height);
-        g_object_unref(layout);
-        return float(height);
+        return MeasureText(text, width, font, wrap).height;
     }
     void Canvas::Clip(float x, float y, float width, float height)
     {

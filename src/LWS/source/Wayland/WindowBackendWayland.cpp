@@ -865,22 +865,14 @@ namespace LWS
     {
         return fTitle;
     }
-    Result WindowBackendWayland::setWindowIcon(const BitmapBuffer* source, bool reuseResource)
+    Result WindowBackendWayland::setWindowIcon(std::shared_ptr<const Bitmap> icon, bool reuseResource)
     {
-        try
-        {
-            if (source && reuseResource && fWindowIcon && fIconApplied)
-                return Result::Success;
-            std::shared_ptr<const Bitmap> retained = source ? std::make_shared<Bitmap>(*source) : nullptr;
-            const auto result = applyWindowIcon(retained.get());
-            if (result == Result::Success)
-                fWindowIcon = std::move(retained);
-            return result;
-        }
-        catch (const std::exception&)
-        {
-            return Result::Failure;
-        }
+        if (icon && reuseResource && fWindowIcon && fIconApplied)
+            return Result::Success;
+        const auto result = applyWindowIcon(icon.get());
+        if (result == Result::Success)
+            fWindowIcon = std::move(icon);
+        return result;
     }
     Result WindowBackendWayland::applyWindowIcon(const Bitmap* bitmap)
     {
@@ -916,11 +908,10 @@ namespace LWS
                 sizes = {32, 64, 128};
             for (int size : sizes)
             {
-                auto pixels = internal::ScaleIcon(*bitmap, size);
                 auto buffer = std::make_unique<Buffer>();
                 if (!buffer->create(platform.sharedMemory(), size, size))
                     return Result::Failure;
-                std::memcpy(buffer->mapping, pixels.data(), pixels.size());
+                internal::ScaleIcon(*bitmap, size, {static_cast<std::byte*>(buffer->mapping), buffer->mappingSize});
                 buffers.push_back(std::move(buffer));
                 xdg_toplevel_icon_v1_add_buffer(icon.get(), buffers.back()->buffer, 1);
             }

@@ -10,13 +10,13 @@ namespace LWSUI::internal
     {
         if (bounds.width <= 0 || bounds.height <= 0)
             return {bounds.x, bounds.y, 0, 0};
-        const float measured = canvas.TextHeight(text, std::max(1.f, bounds.width), font, wrap);
-        const float height = constrainHeight ? std::min(bounds.height, measured) : measured;
+        const auto measured = canvas.MeasureText(text, std::max(1.f, bounds.width), font, wrap);
+        const float height = constrainHeight ? std::min(bounds.height, measured.height) : measured.height;
         const float room = bounds.height - height;
         bounds.y += vertical == Alignment::Center ? room / 2 : vertical == Alignment::End ? room : 0;
         if (!wrap && horizontal != Alignment::Start)
         {
-            const float space = std::max(0.f, bounds.width - canvas.Measure(text, font));
+            const float space = std::max(0.f, bounds.width - measured.width);
             const float shift = horizontal == Alignment::Center ? space / 2 : space;
             bounds.x += shift;
             bounds.width -= shift;

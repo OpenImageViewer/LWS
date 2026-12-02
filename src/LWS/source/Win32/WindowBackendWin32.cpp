@@ -776,7 +776,7 @@ namespace LWS
         return title;
     }
 
-    Result WindowBackendWin32::setWindowIcon(const BitmapBuffer* icon, bool reuseResource)
+    Result WindowBackendWin32::setWindowIcon(std::shared_ptr<const Bitmap> icon, bool reuseResource)
     {
         if (icon == nullptr)
         {
@@ -792,34 +792,29 @@ namespace LWS
             applyWindowIcon();
             return Result::Success;
         }
-        const auto layout = internal::validateBitmapBuffer(*icon);
-        if (!layout.has_value() || icon->format != BitmapPixelFormat::Bgra8Premultiplied)
-            return Result::InvalidArgument;
+        const auto bitmap = icon->GetBuffer();
 
         // The legacy AND mask must be deterministic even when every alpha byte is zero.
-        const size_t maskPitch = (size_t(icon->width) + 15) / 16 * 2;
+        const size_t maskPitch = (size_t(bitmap.width) + 15) / 16 * 2;
         std::vector<std::byte> maskBits;
         try
         {
-            maskBits.resize(maskPitch * icon->height, std::byte{0});
+            maskBits.resize(maskPitch * bitmap.height, std::byte{0});
         }
         catch (const std::bad_alloc&)
         {
             return Result::Failure;
         }
-        for (uint32_t y = 0; y < icon->height; ++y)
-            for (uint32_t x = 0; x < icon->width; ++x)
-                if (icon->pixels[size_t(y) * icon->rowPitch + size_t(x) * 4 + 3] == std::byte{0})
-                    maskBits[size_t(icon->height - 1 - y) * maskPitch + x / 8] |= std::byte(0x80U >> (x % 8));
+        for (uint32_t y = 0; y < bitmap.height; ++y)
+            for (uint32_t x = 0; x < bitmap.width; ++x)
+                if (bitmap.pixels[size_t(y) * bitmap.rowPitch + size_t(x) * 4 + 3] == std::byte{0})
+                    maskBits[size_t(bitmap.height - 1 - y) * maskPitch + x / 8] |= std::byte(0x80U >> (x % 8));
         void* targetPixels{};
-        HBITMAP color = internal::createBgraDib(icon->width, icon->height, targetPixels);
+        HBITMAP color = internal::createBgraDib(bitmap.width, bitmap.height, targetPixels);
         if (color == nullptr || targetPixels == nullptr)
             return Result::Failure;
-        const size_t rowBytes = static_cast<size_t>(icon->width) * 4U;
-        for (uint32_t row = 0; row < icon->height; ++row)
-            std::memcpy(static_cast<std::byte*>(targetPixels) + row * rowBytes,
-                        icon->pixels.data() + row * icon->rowPitch, rowBytes);
-        HBITMAP mask = CreateBitmap(static_cast<int>(icon->width), static_cast<int>(icon->height), 1, 1,
+        std::memcpy(targetPixels, bitmap.pixels.data(), bitmap.pixels.size());
+        HBITMAP mask = CreateBitmap(static_cast<int>(bitmap.width), static_cast<int>(bitmap.height), 1, 1,
                                     maskBits.data());
         ICONINFO info{.fIcon = TRUE, .hbmMask = mask, .hbmColor = color};
         HICON nativeIcon = mask != nullptr ? CreateIconIndirect(&info) : nullptr;

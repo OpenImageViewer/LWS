@@ -248,10 +248,7 @@ namespace LWS
         impl_->backend->setBackgroundColor(config.backgroundColor);
         Result result = Result::Success;
         if (impl_->icon.has_value())
-        {
-            const BitmapBuffer icon = impl_->icon->GetBuffer();
-            result = impl_->backend->setWindowIcon(&icon);
-        }
+            result = impl_->backend->setWindowIcon(impl_->icon->bitmap_);
         if (result == Result::Success && config.dragAndDropEnabled)
             result = impl_->backend->enableDragAndDrop(true);
         if (result == Result::Success && impl_->cursor.has_value())
@@ -902,10 +899,9 @@ namespace LWS
         {
             if (icon.has_value())
             {
-                const BitmapBuffer bitmap = icon->GetBuffer();
                 const bool reuseResource = impl_->state == Impl::State::Created && impl_->icon.has_value() &&
                                            impl_->icon->bitmap_ == icon->bitmap_;
-                result = impl_->backend->setWindowIcon(&bitmap, reuseResource);
+                result = impl_->backend->setWindowIcon(icon->bitmap_, reuseResource);
             }
             else
             {

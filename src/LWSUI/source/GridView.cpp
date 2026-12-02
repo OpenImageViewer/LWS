@@ -258,11 +258,8 @@ namespace LWSUI
                 sortColumn.clear();
                 direction = GridSortDirection::None;
             }
-            auto next = selection.cells;
-            std::erase_if(
-                next, [&](const GridCell& cell)
-                { return !model->IndexOf(cell.row) || (!cell.column.empty() && !Definition(cell.column)); });
-            Publish(selection.Replace(std::move(next)));
+            Publish(selection.RemoveIf([&](const GridCell& cell)
+            { return !model->IndexOf(cell.row) || (!cell.column.empty() && !Definition(cell.column)); }));
             if (selection.current && !Valid(*selection.current))
             {
                 selection.current.reset();
@@ -278,21 +275,25 @@ namespace LWSUI
             Rebuild();
         owner.Invalidate(change.kind == GridModelChange::Kind::Structure);
     }
-    std::optional<size_t> GridView::Impl::ResizePeer(size_t index) const
+    std::optional<size_t> GridView::Impl::ResizeEdgeAt(float x) const
     {
-        const auto edge = std::ranges::find(layout.columns, index, &internal::GridColumnGeometry::index);
-        if (edge == layout.columns.end() || std::next(edge) == layout.columns.end())
+        if (!options.resizing)
             return {};
-        const auto peer = std::next(edge);
-        const auto& a = columns[index];
-        const auto& b = columns[peer->index];
-        if (!a.resizable || !b.resizable || a.pin != b.pin)
-            return {};
-        const float total = edge->bounds.width + peer->bounds.width;
-        if (std::max(a.minimumWidth, total - b.maximumWidth) >
-            std::min(a.maximumWidth, total - b.minimumWidth))
-            return {};
-        return peer->index;
+        for (size_t i = 0; i + 1 < layout.columns.size(); ++i)
+        {
+            const auto& edge = layout.columns[i];
+            if (x < edge.clip.x || x >= edge.clip.x + edge.clip.width ||
+                std::abs(x - edge.bounds.x - edge.bounds.width) > 4)
+                continue;
+            const auto& peer = layout.columns[i + 1];
+            const auto& a = columns[edge.index];
+            const auto& b = columns[peer.index];
+            const float total = edge.bounds.width + peer.bounds.width;
+            if (a.resizable && b.resizable && a.pin == b.pin &&
+                std::max(a.minimumWidth, total - b.maximumWidth) <= std::min(a.maximumWidth, total - b.minimumWidth))
+                return i;
+        }
+        return {};
     }
     void GridView::Impl::CancelDrag()
     {
@@ -434,9 +435,8 @@ namespace LWSUI
             impl_->selection.anchor.reset();
             OnCurrentCellChanged.Raise(impl_->selection.current);
         }
-        auto selected = impl_->selection.cells;
-        std::erase_if(selected, [&](const GridCell& c) { return !c.column.empty() && !impl_->Valid(c); });
-        impl_->Publish(impl_->selection.Replace(std::move(selected)));
+        impl_->Publish(impl_->selection.RemoveIf(
+            [&](const GridCell& cell) { return !cell.column.empty() && !impl_->Valid(cell); }));
         impl_->Rebuild();
         Invalidate(true);
     }
@@ -486,13 +486,15 @@ namespace LWSUI
         }
         else if (!impl_->options.multipleSelection && impl_->selection.cells.size() > 1)
         {
-            auto retained = Selection().front();
+            GridCell retained;
             if (impl_->selection.current && IsSelected(*impl_->selection.current))
             {
                 retained = *impl_->selection.current;
                 if (impl_->options.fullRowSelect)
                     retained.column.clear();
             }
+            else
+                retained = Selection().front();
             impl_->Publish(impl_->selection.Replace({retained}));
         }
         if (!impl_->options.sorting && impl_->direction != GridSortDirection::None)
@@ -525,11 +527,7 @@ namespace LWSUI
             OnCurrentCellChanged.Raise(impl_->selection.current);
         }
         if (!visible && !impl_->options.fullRowSelect)
-        {
-            auto selected = impl_->selection.cells;
-            std::erase_if(selected, [&](const GridCell& cell) { return cell.column == id; });
-            impl_->Publish(impl_->selection.Replace(std::move(selected)));
-        }
+            impl_->Publish(impl_->selection.RemoveIf([&](const GridCell& cell) { return cell.column == id; }));
         Invalidate(true);
         return true;
     }
@@ -746,8 +744,6 @@ namespace LWSUI
             if (extend && impl_->options.multipleSelection && impl_->selection.anchor &&
                 impl_->Valid(*impl_->selection.anchor))
             {
-                if (toggle)
-                    next = impl_->selection.cells;
                 const auto start = *impl_->projection.Index(*impl_->model, impl_->selection.anchor->row);
                 const auto end = *impl_->projection.Index(*impl_->model, cell.row);
                 const auto* first = impl_->Column(impl_->selection.anchor->column);
@@ -755,12 +751,15 @@ namespace LWSUI
                 const size_t left = size_t(std::min(first, last) - impl_->columns.data()),
                              right = size_t(std::max(first, last) - impl_->columns.data());
                 for (size_t row = std::min(start, end); row <= std::max(start, end); ++row)
+                {
+                    const auto id = DisplayRowId(row);
                     if (impl_->options.fullRowSelect)
-                        next.insert({DisplayRowId(row), {}});
+                        next.insert({id, {}});
                     else
                         for (size_t col = left; col <= right; ++col)
                             if (impl_->columns[col].visible)
-                                next.insert({DisplayRowId(row), impl_->columns[col].id});
+                                next.insert({id, impl_->columns[col].id});
+                }
             }
             else
             {
@@ -789,13 +788,16 @@ namespace LWSUI
             !impl_->options.selectAll || !FinishEdit(EditPhase::Commit))
             return;
         decltype(impl_->selection.cells) next;
-        for (size_t i = 0; i < impl_->model->RowCount(); ++i)
+        for (size_t i = 0, count = impl_->model->RowCount(); i < count; ++i)
+        {
+            const auto id = impl_->model->RowId(i);
             if (impl_->options.fullRowSelect)
-                next.insert({impl_->model->RowId(i), {}});
+                next.insert({id, {}});
             else
                 for (const auto& c : impl_->columns)
                     if (c.visible)
-                        next.insert({impl_->model->RowId(i), c.id});
+                        next.insert({id, c.id});
+        }
         impl_->Publish(impl_->selection.Replace(std::move(next)));
     }
     bool GridView::BeginEdit(const GridCell& cell)
@@ -941,52 +943,47 @@ namespace LWSUI
         if (!impl_->model || !impl_->options.copy || impl_->selection.cells.empty())
             return {};
         std::unordered_set<GridColumnId> needed;
+        std::vector<std::pair<size_t, GridRowId>> rows;
+        std::unordered_set<GridRowId> seen;
         for (const auto& cell : impl_->selection.cells)
-            needed.insert(cell.column);
+        {
+            if (!impl_->options.fullRowSelect)
+                needed.insert(cell.column);
+            if (impl_->options.fullRowSelect || seen.insert(cell.row).second)
+                if (auto index = impl_->projection.Index(*impl_->model, cell.row))
+                    rows.emplace_back(*index, cell.row);
+        }
+        std::sort(rows.begin(), rows.end());
         std::vector<const GridColumn*> columns;
         for (const auto& column : impl_->columns)
             if (column.visible && (impl_->options.fullRowSelect || needed.contains(column.id)))
                 columns.push_back(&column);
         std::string text;
-        bool firstRow = true;
-        const auto append = [&](std::string row)
-        {
-            if (!firstRow)
-                text += "\r\n";
-            firstRow = false;
-            text += row;
-        };
         if (impl_->options.copyHeaders)
         {
-            std::string header;
             for (size_t i = 0; i < columns.size(); ++i)
             {
                 if (i)
-                    header += '\t';
-                header += internal::ClipboardField(columns[i]->header);
+                    text += '\t';
+                internal::AppendClipboardField(text, columns[i]->header);
             }
-            append(header);
         }
-        std::vector<std::pair<size_t, GridRowId>> rows;
-        std::unordered_set<GridRowId> seen;
-        for (const auto& cell : impl_->selection.cells)
-            if (seen.insert(cell.row).second)
-                if (auto index = impl_->projection.Index(*impl_->model, cell.row))
-                    rows.push_back({*index, cell.row});
-        std::sort(rows.begin(), rows.end());
+        bool needsRowSeparator = impl_->options.copyHeaders;
         for (const auto& [index, id] : rows)
         {
-            std::string line;
+            if (needsRowSeparator)
+                text += "\r\n";
+            needsRowSeparator = true;
             for (size_t i = 0; i < columns.size(); ++i)
             {
                 if (i)
-                    line += '\t';
+                    text += '\t';
                 const auto& column = *columns[i];
-                if (impl_->options.fullRowSelect || impl_->selection.cells.contains({id, column.id}))
-                    line += internal::ClipboardField(internal::GridText(column, *impl_->Definition(column.id),
-                                                                        impl_->model->Value({id, column.id})));
+                const GridCell cell{id, column.id};
+                if (impl_->options.fullRowSelect || impl_->selection.cells.contains(cell))
+                    internal::AppendClipboardField(text, internal::GridText(column, *impl_->Definition(column.id),
+                                                                             impl_->model->Value(cell)));
             }
-            append(line);
         }
         return text;
     }

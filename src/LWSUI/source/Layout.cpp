@@ -163,31 +163,28 @@ namespace LWSUI
                                             : item.control->MeasureContent({available.width, available.height});
             const float width = item.width = std::min(available.width,
                                                       std::max({minimumItemWidth, item.minimumWidth, measured.width}));
-            if (rows_.empty() || (!rows_.back().items.empty() && rows_.back().width + gap + width > available.width))
+            if (rows_.empty() || rows_.back().width + gap + width > available.width)
                 rows_.push_back({});
             auto& row = rows_.back();
             if (!row.items.empty())
                 row.width += gap;
             row.width += width;
-            row.height = std::max(row.height, measured.height);
+            row.growCount += item.grow;
             row.items.push_back(i);
         }
         float height = 0, width = 0;
         for (auto& row : rows_)
         {
-            size_t count = 0;
-            for (auto i : row.items)
-                count += items_[i].grow;
-            row.height = 0;
+            const float extraWidth = row.growCount ? std::max(0.f, available.width - row.width) / row.growCount : 0;
             for (auto i : row.items)
             {
                 auto& item = items_[i];
-                if (item.grow && count)
-                    item.width += std::max(0.f, available.width - row.width) / count;
+                if (item.grow)
+                    item.width += extraWidth;
                 row.height = std::max(row.height, item.control->Measure({item.width, available.height}).height);
             }
             height += row.height;
-            width = std::max(width, count ? available.width : row.width);
+            width = std::max(width, row.growCount ? available.width : row.width);
         }
         if (!rows_.empty())
             height += (rows_.size() - 1) * rowGap;
@@ -202,18 +199,15 @@ namespace LWSUI
         for (const auto& row : rows_)
         {
             const float free = std::max(0.f, b.width - row.width);
-            size_t growing = 0;
-            for (auto i : row.items)
-                growing += items_[i].grow;
-            float x = b.x + (alignEnd && !growing ? free : 0);
+            float x = b.x + (alignEnd && !row.growCount ? free : 0);
             const float height = std::min(row.height, std::max(0.f, b.y + b.height - y));
             for (size_t n = 0; n < row.items.size(); ++n)
             {
                 const auto i = row.items[n];
                 auto& item = items_[i];
-                if (firstLeading && i == 0 && !growing)
+                if (firstLeading && i == 0 && !row.growCount)
                     x = b.x;
-                else if (firstLeading && n == 1 && row.items[0] == 0 && !growing)
+                else if (firstLeading && n == 1 && row.items[0] == 0 && !row.growCount)
                     x += free;
                 const float width = item.width;
                 item.control->Arrange({x, y, width, height});

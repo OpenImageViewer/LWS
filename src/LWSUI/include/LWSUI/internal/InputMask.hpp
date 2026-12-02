@@ -82,12 +82,15 @@ namespace LWSUI::internal
             bool any = false;
             for (size_t i = 0; i < display.size(); ++i)
             {
-                if (slots[i] && !IsEmpty(display, i))
-                    any = true;
-                if ((!slots[i] || !IsEmpty(display, i)) && (!raw || slots[i]))
+                if (IsEmpty(display, i))
+                    continue;
+                any |= slots[i] != 0;
+                if (!raw || slots[i])
                     result += display[i];
             }
-            return any ? result : std::string{};
+            if (!any)
+                return {};
+            return result;
         }
         std::expected<size_t, std::string> Replace(std::string& display, size_t first, size_t last,
                                                    std::string_view input) const

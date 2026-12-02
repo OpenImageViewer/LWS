@@ -9,10 +9,6 @@
 #include <functional>
 namespace LWSUI
 {
-    struct Size
-    {
-        float width = 0, height = 0;
-    };
     struct Rect
     {
         float x = 0, y = 0, width = 0, height = 0;

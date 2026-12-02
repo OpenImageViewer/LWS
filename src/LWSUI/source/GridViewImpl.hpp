@@ -48,7 +48,7 @@ namespace LWSUI
             GridWidthMode mode;
         };
         std::vector<WidthState> resizeWidths;
-        std::optional<size_t> ResizePeer(size_t index) const;
+        std::optional<size_t> ResizeEdgeAt(float x) const;
         float dragStart = 0, originalWidth = 0, dragWidth = 0, pointerX = 0, pointerY = -1;
         Size arrangedSize;
         bool moved = false;

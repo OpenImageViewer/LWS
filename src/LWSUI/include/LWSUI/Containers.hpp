@@ -193,6 +193,7 @@ namespace LWSUI
         struct Row
         {
             std::vector<size_t> items;
+            size_t growCount = 0;
             float width = 0, height = 0;
         };
         std::vector<Item> items_;

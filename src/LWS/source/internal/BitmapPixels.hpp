@@ -14,6 +14,11 @@ namespace LWS::internal
         const size_t rowSize = static_cast<size_t>(source.width) * 4U;
         if (source.format == BitmapPixelFormat::Bgra8Premultiplied)
         {
+            if (source.rowOrder == BitmapRowOrder::TopDown && layout.rowPitch == rowSize)
+            {
+                std::memcpy(destination, source.pixels.data(), rowSize * source.height);
+                return;
+            }
             for (uint32_t y = 0; y < source.height; ++y)
             {
                 const uint32_t sourceY = source.rowOrder == BitmapRowOrder::TopDown ? y : source.height - y - 1;

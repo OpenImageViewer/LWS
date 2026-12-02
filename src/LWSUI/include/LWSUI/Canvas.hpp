@@ -9,6 +9,10 @@
 #include <vector>
 namespace LWSUI
 {
+    struct Size
+    {
+        float width = 0, height = 0;
+    };
     class Canvas
     {
       public:
@@ -32,6 +36,7 @@ namespace LWSUI
         void StrokeCircle(float centerX, float centerY, float radius, float thickness, LLUtils::Color color);
         void Image(const LWS::BitmapBuffer& image, float x, float y, float width, float height);
         float Measure(std::string_view text, const FontSpec& font = {});
+        Size MeasureText(std::string_view text, float width, const FontSpec& font, bool wrap);
         // Returns a UTF-8 insertion offset using native direction/cluster hit testing.
         size_t HitTestText(std::string_view text, float x, const FontSpec& font = {});
         float Caret(std::string_view text, size_t byteOffset, const FontSpec& font = {});

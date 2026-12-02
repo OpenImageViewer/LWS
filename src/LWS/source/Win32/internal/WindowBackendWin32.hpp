@@ -43,7 +43,7 @@ namespace LWS
         WindowShowState getDisplayState() const override;
         void setTitle(const LWS::string_type& title) override;
         LWS::string_type getTitle() const override;
-        Result setWindowIcon(const BitmapBuffer* icon, bool reuseResource = false) override;
+        Result setWindowIcon(std::shared_ptr<const Bitmap> icon, bool reuseResource = false) override;
         void setPosition(Point pos) override;
         Point getPosition() const override;
         std::expected<Rect, Result> getScreenBounds() const override;

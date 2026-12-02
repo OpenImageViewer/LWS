@@ -28,7 +28,6 @@ namespace LWS
         friend class Window;
 
         explicit WindowIcon(std::shared_ptr<const Bitmap> bitmap) : bitmap_(std::move(bitmap)) {}
-        [[nodiscard]] BitmapBuffer GetBuffer() const { return bitmap_->GetBuffer(); }
 
         std::shared_ptr<const Bitmap> bitmap_;
     };

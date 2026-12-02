@@ -436,10 +436,8 @@ namespace LWSUI
             first = std::min(caret_, anchor_);
         if (last == std::string::npos)
             last = std::max(caret_, anchor_);
-        if (!mask_ && !dynamicMask_)
-            text = mode_ == TextBoxMode::Multiline ? MultilineText(text) : SingleLine(std::move(text));
-        auto proposed = text_;
-        size_t caret = first + text.size();
+        std::string proposed;
+        size_t caret;
         bool explicitProfile = dynamicExplicit_;
         if (dynamicMask_)
         {
@@ -452,17 +450,27 @@ namespace LWSUI
         }
         else if (mask_)
         {
+            proposed = text_;
             auto changed = mask_->Replace(proposed, first, last, text);
             if (!changed)
                 return Reject(changed.error());
             caret = *changed;
         }
         else
-            proposed.replace(first, last - first, text);
-        const auto value = mask_ ? mask_->Value(proposed) : proposed;
+        {
+            text = mode_ == TextBoxMode::Multiline ? MultilineText(text) : SingleLine(std::move(text));
+            caret = first + text.size();
+            if (first == 0 && last == text_.size())
+                proposed = std::move(text);
+            else
+            {
+                proposed = text_;
+                proposed.replace(first, last - first, text);
+            }
+        }
         if (filter_)
         {
-            auto accepted = filter_(value, origin);
+            auto accepted = mask_ ? filter_(mask_->Value(proposed), origin) : filter_(proposed, origin);
             if (!accepted)
                 return Reject(accepted.error());
         }

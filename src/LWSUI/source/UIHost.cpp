@@ -189,7 +189,8 @@ namespace LWSUI
     }
     Size UIHost::MeasureText(std::string_view text, float width, bool wrap, const FontSpec& font)
     {
-        return {wrap ? width : canvas_.Measure(text, font), canvas_.TextHeight(text, width, font, wrap)};
+        const auto measured = canvas_.MeasureText(text, width, font, wrap);
+        return {wrap ? width : measured.width, measured.height};
     }
     size_t UIHost::HitTestText(std::string_view text, float x, const FontSpec& font)
     {

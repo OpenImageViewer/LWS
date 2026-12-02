@@ -133,11 +133,8 @@ namespace LWSUI
                 return true;
             }
             cursor.reset();
-            if (impl_->layout.header.Contains(input.x, input.y) && impl_->options.resizing)
-                for (const auto& c : impl_->layout.columns)
-                    if (impl_->ResizePeer(c.index) && input.x >= c.clip.x && input.x < c.clip.x + c.clip.width &&
-                        std::abs(input.x - c.bounds.x - c.bounds.width) <= 4)
-                        cursor = LWS::CursorShape::SizeEW;
+            if (impl_->layout.header.Contains(input.x, input.y) && impl_->ResizeEdgeAt(input.x))
+                cursor = LWS::CursorShape::SizeEW;
             return false;
         }
         if (input.kind == InputKind::Down)
@@ -155,33 +152,31 @@ namespace LWSUI
                 impl_->dragColumn = c.id;
                 impl_->dragStart = impl_->pointerX = input.x;
                 impl_->moved = false;
-                if (impl_->options.resizing)
-                    for (const auto& edge : impl_->layout.columns)
-                        if (const auto peer = impl_->ResizePeer(edge.index); peer && input.x >= edge.clip.x &&
-                            input.x < edge.clip.x + edge.clip.width &&
-                            std::abs(input.x - edge.bounds.x - edge.bounds.width) <= 4)
-                        {
-                            impl_->dragColumn = impl_->columns[edge.index].id;
-                            if (input.clickCount >= 2)
-                            {
-                                AutoSizeColumn(impl_->dragColumn);
-                                return true;
-                            }
-                            impl_->originalWidth = impl_->columns[edge.index].width;
-                            impl_->resizePeer = impl_->columns[*peer].id;
-                            impl_->resizeWidths.clear();
-                            for (const auto& geometry : impl_->layout.columns) {
-                                const auto& column = impl_->columns[geometry.index];
-                                impl_->resizeWidths.push_back({column.id, column.width, column.weight,
-                                                               geometry.bounds.width, column.widthMode});
-                                if (geometry.index == *peer)
-                                    impl_->resizePairWidth = edge.bounds.width + geometry.bounds.width;
-                            }
-                            impl_->dragWidth = edge.bounds.width;
-                            impl_->drag = Impl::Drag::Resize;
-                            Capture();
-                            return true;
-                        }
+                if (const auto index = impl_->ResizeEdgeAt(input.x))
+                {
+                    const auto& edge = impl_->layout.columns[*index];
+                    const auto& peer = impl_->layout.columns[*index + 1];
+                    impl_->dragColumn = impl_->columns[edge.index].id;
+                    if (input.clickCount >= 2)
+                    {
+                        AutoSizeColumn(impl_->dragColumn);
+                        return true;
+                    }
+                    impl_->originalWidth = impl_->columns[edge.index].width;
+                    impl_->resizePeer = impl_->columns[peer.index].id;
+                    impl_->resizePairWidth = edge.bounds.width + peer.bounds.width;
+                    impl_->resizeWidths.clear();
+                    for (const auto& geometry : impl_->layout.columns)
+                    {
+                        const auto& column = impl_->columns[geometry.index];
+                        impl_->resizeWidths.push_back({column.id, column.width, column.weight,
+                                                       geometry.bounds.width, column.widthMode});
+                    }
+                    impl_->dragWidth = edge.bounds.width;
+                    impl_->drag = Impl::Drag::Resize;
+                    Capture();
+                    return true;
+                }
                 impl_->drag = Impl::Drag::Header;
                 Capture();
                 Invalidate();

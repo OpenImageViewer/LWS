@@ -2,16 +2,16 @@
 #include <LWS/Bitmap.hpp>
 #include <algorithm>
 #include <cmath>
-#include <vector>
+#include <span>
 
 namespace LWS::internal
 {
     // Protocol icons are square. Fit copied premultiplied pixels into that square,
     // allowing enlargement without changing the legacy Bitmap::resize contract.
-    inline std::vector<std::byte> ScaleIcon(const Bitmap& bitmap, int size)
+    inline void ScaleIcon(const Bitmap& bitmap, int size, std::span<std::byte> pixels)
     {
         const auto source = bitmap.GetBuffer();
-        std::vector<std::byte> result(size_t(size) * size * 4, std::byte{0});
+        std::ranges::fill(pixels, std::byte{0});
         const double scale = std::min(double(size) / source.width, double(size) / source.height);
         const int width = std::max(1, int(std::lround(source.width * scale)));
         const int height = std::max(1, int(std::lround(source.height * scale)));
@@ -33,11 +33,10 @@ namespace LWS::internal
                     };
                     const auto value = std::lerp(std::lerp(at(x0, y0), at(x1, y0), sx - x0),
                                                  std::lerp(at(x0, y1), at(x1, y1), sx - x0), sy - y0);
-                    result[(size_t(y + top) * size + x + left) * 4 + channel] = std::byte(
+                    pixels[(size_t(y + top) * size + x + left) * 4 + channel] = std::byte(
                         std::clamp(std::lround(value), 0L, 255L));
                 }
             }
         }
-        return result;
     }
 }  // namespace LWS::internal

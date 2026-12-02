@@ -17,11 +17,11 @@ namespace LWSUI::internal
     {
         std::optional<GridCell> current, anchor;
         std::unordered_set<GridCell, GridCellHash> cells;
-        bool Selected(GridCell c, bool rows) const
+        bool Selected(const GridCell& cell, bool rows) const
         {
             if (rows)
-                c.column.clear();
-            return cells.contains(c);
+                return cells.contains({cell.row, {}});
+            return cells.contains(cell);
         }
         GridSelectionChange Replace(std::unordered_set<GridCell, GridCellHash> next)
         {
@@ -33,6 +33,16 @@ namespace LWSUI::internal
                 if (!next.contains(c))
                     change.removed.push_back(c);
             cells = std::move(next);
+            return change;
+        }
+        GridSelectionChange RemoveIf(auto shouldRemove)
+        {
+            GridSelectionChange change;
+            for (const auto& cell : cells)
+                if (shouldRemove(cell))
+                    change.removed.push_back(cell);
+            for (const auto& cell : change.removed)
+                cells.erase(cell);
             return change;
         }
     };
@@ -182,8 +192,9 @@ namespace LWSUI::internal
         }
         const GridColumnGeometry* Find(size_t index) const
         {
-            auto it = std::ranges::find(columns, index, &GridColumnGeometry::index);
-            return it == columns.end() ? nullptr : &*it;
+            // Build emits visible geometry in definition-index order.
+            auto it = std::ranges::lower_bound(columns, index, {}, &GridColumnGeometry::index);
+            return it != columns.end() && it->index == index ? &*it : nullptr;
         }
         const GridColumnGeometry* At(float x) const
         {
@@ -203,18 +214,21 @@ namespace LWSUI::internal
                     return option.label;
         return FormatGridValue(value);
     }
-    inline std::string ClipboardField(std::string text)
+    inline void AppendClipboardField(std::string& output, std::string_view text)
     {
         if (text.find_first_of("\t\r\n\"") == text.npos)
-            return text;
-        std::string escaped = "\"";
+        {
+            output += text;
+            return;
+        }
+        output += '"';
         for (char c : text)
         {
             if (c == '"')
-                escaped += '"';
-            escaped += c;
+                output += '"';
+            output += c;
         }
-        return escaped + '"';
+        output += '"';
     }
     std::unique_ptr<GridCellEditor> CreateGridEditor(const GridModelColumn&, const GridValue&);
 }  // namespace LWSUI::internal

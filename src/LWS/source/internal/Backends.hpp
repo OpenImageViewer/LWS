@@ -88,7 +88,7 @@ namespace LWS
             [[nodiscard]] virtual WindowShowState getDisplayState() const = 0;
             virtual void setTitle(const string_type& title) = 0;
             [[nodiscard]] virtual string_type getTitle() const = 0;
-            [[nodiscard]] virtual Result setWindowIcon(const BitmapBuffer* icon, bool reuseResource = false) = 0;
+            [[nodiscard]] virtual Result setWindowIcon(std::shared_ptr<const Bitmap> icon, bool reuseResource = false) = 0;
             virtual void setPosition(Point position) = 0;
             [[nodiscard]] virtual Point getPosition() const = 0;
             [[nodiscard]] virtual std::expected<Rect, Result> getScreenBounds() const
