@@ -18,6 +18,17 @@
 namespace
 {
     constexpr float CalendarDayRowHeight = 12.f * 1.05f * 2.4f;
+    void WaitForConfigured(LWS::PlatformContext& platform, LWS::Window& window)
+    {
+#ifndef LWS_HAS_WIN32_BACKEND
+        for (int i = 0; i < 500 && !window.IsConfigured(); ++i)
+        {
+            REQUIRE(platform.ProcessMessages() == LWS::LoopResult::Continue);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        REQUIRE(window.IsConfigured());
+#endif
+    }
     struct DateTimePickerFixture
     {
         DateTimePickerFixture()
@@ -30,6 +41,7 @@ namespace
             #endif
             window = std::make_unique<LWS::Window>(platform);
             REQUIRE(window->Create({.clientSize = {480, 360}, .visible = true}) == LWS::Result::Success);
+            WaitForConfigured(platform, *window);
             host = std::make_unique<LWSUI::UIHost>(*window);
             auto control = std::make_unique<LWSUI::DateTimePicker>();
             picker = control.get();
@@ -79,6 +91,7 @@ namespace
 #endif
             window = std::make_unique<LWS::Window>(platform);
             REQUIRE(window->Create({.clientSize = {600, 500}, .visible = true}) == LWS::Result::Success);
+            WaitForConfigured(platform, *window);
             host = std::make_unique<LWSUI::UIHost>(*window);
             auto content = std::make_unique<LWSUI::StackPanel>();
             picker = &content->Emplace<LWSUI::DateTimePicker>();

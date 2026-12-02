@@ -223,11 +223,17 @@ namespace LWSUI
     }
     void ScrollBar::SetPage(double page)
     {
+        SetPage(page, false);
+    }
+    void ScrollBar::SetPage(double page, bool cancelResolutionDrag)
+    {
         if (!std::isfinite(page))
             throw std::invalid_argument("Scrollbar page must be finite");
         page = std::clamp(page, 0., 1.);
         if (page == page_)
             return;
+        if (cancelResolutionDrag && resolutionDragging_)
+            Finish(EditPhase::Cancel);
         page_ = page;
         RebaseDrag();
         Invalidate();

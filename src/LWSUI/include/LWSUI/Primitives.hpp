@@ -522,6 +522,7 @@ namespace LWSUI
         }
         Orientation GetOrientation() const { return orientation_; }
         void SetPage(double page);
+        void SetPage(double page, bool cancelResolutionDrag);
         // Layout may move the thumb while a live-content drag remains captured.
         void SetValue(double value);
 
