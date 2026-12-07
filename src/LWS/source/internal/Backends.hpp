@@ -106,6 +106,7 @@ namespace LWS
             virtual void setSnappingMode(WindowSnappingMode) {}
             virtual void setSnappingRole(WindowSnappingRole) {}
             [[nodiscard]] virtual WindowSnappingState getSnappingState() const { return {}; }
+            [[nodiscard]] virtual Result restoreSnappingAttachment(IWindowBackend&) { return Result::NotSupported; }
             virtual void releaseSnappingAttachments() {}
             virtual void setWindowStyles(WindowStyle styles) = 0;
             [[nodiscard]] virtual WindowStyle getWindowStyles() const = 0;

@@ -404,7 +404,8 @@ int main(int argc, char** argv)
                         check(bar->Visible(), "Both scrollbars must be visible");
                         const auto b = bar->Bounds(), area = scroll->Bounds();
                         const bool vertical = index == 0;
-                        const float x = b.x + b.width / 2, y = b.y + b.height / 2;
+                        const float x = b.x + (vertical ? b.width / 2 : 2),
+                                    y = b.y + (vertical ? 2 : b.height / 2);
                         host.Route({.kind = InputKind::Down, .x = x, .y = y});
                         const float inwardX = vertical ? area.x : x, inwardY = vertical ? y : area.y;
                         host.Route({.kind = InputKind::Move, .x = inwardX, .y = inwardY});
@@ -420,6 +421,7 @@ int main(int argc, char** argv)
                         auto acceleratedOptions = scroll->Options();
                         acceleratedOptions.outwardAcceleration = true;
                         scroll->SetOptions(acceleratedOptions);
+                        scroll->SetScrollOffset(0, 0);
                         sync();
                         host.Update();
                         host.Route({.kind = InputKind::Down, .x = x, .y = y});

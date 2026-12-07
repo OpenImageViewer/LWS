@@ -23,6 +23,8 @@ namespace LWSUI
 
         explicit UIHost(LWS::Window& window, Theme theme = {});
         ~UIHost();
+        // On supported backends, draw this host directly to its window instead of presenting a CPU bitmap.
+        bool SetWindowRenderTarget();
         void SetRoot(std::unique_ptr<Control> root);
         Control* Root() const { return root_.get(); }
         LWS::Window& Window() const { return window_; }
@@ -171,6 +173,9 @@ namespace LWSUI
         bool layoutDirty_ = true, paintDirty_ = true, updating_ = false;
         bool redrawOnResize_ = false, resizePending_ = false;
         LWS::EventConnection listener_;
+#ifdef LWS_HAS_WIN32_BACKEND
+        LWS::EventConnection win32HitTestListener_;
+#endif
         bool updatePending_ = false;
         std::shared_ptr<UIHost*> lifetime_ = std::make_shared<UIHost*>(this);
     };

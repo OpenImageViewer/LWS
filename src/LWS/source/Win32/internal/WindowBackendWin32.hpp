@@ -57,6 +57,7 @@ namespace LWS
         void setSnappingMode(WindowSnappingMode mode) override;
         void setSnappingRole(WindowSnappingRole role) override;
         WindowSnappingState getSnappingState() const override;
+        Result restoreSnappingAttachment(internal::IWindowBackend& leader) override;
         void releaseSnappingAttachments() override;
         void setWindowStyles(WindowStyle styles) override;
         WindowStyle getWindowStyles() const override;
@@ -125,6 +126,14 @@ namespace LWS
                 return !lifetime.owner_before(other.lifetime) && !other.lifetime.owner_before(lifetime);
             }
         };
+        enum class SnappingEdge
+        {
+            None,
+            Left,
+            Top,
+            Right,
+            Bottom
+        };
         SnappingReference snappingReference() const { return {fSnappingLifetime}; }
         static SnappingReference snappingReference(HWND window);
         static BOOL CALLBACK collectSnapWindow(HWND window, LPARAM data);
@@ -132,13 +141,19 @@ namespace LWS
         void notifySnappingState();
         void clearAttachments(bool cancelDrag = true);
         void detachForMovement();
+        static SnappingEdge touchingEdge(const RECT& follower, const RECT& leader);
+        bool remainsSnappedToLeader(const RECT& followerRectangle) const;
         void commitSnapAttachments();
         void moveSnappingFollowers();
         void snapMovingRectangle(RECT& rectangle);
         std::shared_ptr<SnappingLifetime> fSnappingLifetime;
         SnappingReference fSnappingLeader;
+        SnappingEdge fSnappingLeaderEdge{SnappingEdge::None};
         std::vector<SnappingReference> fSnappingFollowers;
         std::vector<SnappingReference> fPendingAttachments;
+        SnappingReference fSnappingDragLeader;
+        SnappingEdge fSnappingDragLeaderEdge{SnappingEdge::None};
+        std::optional<POINT> fSnappingDragStartPosition;
         std::optional<POINT> fSnappingPosition;
         std::optional<Size> fSnappingSize;
         std::optional<POINT> fSnappingMoveTarget;
@@ -185,6 +200,7 @@ namespace LWS
         static internal::SharedWindowClass& WindowClass();
         bool fClassRegistered = false;
         Point fLastMousePos = {};
+        bool fTrackingCaptionMaximizeButton{};
         bool fDndEnabled = false;
         bool fFileDragActive{};
         std::shared_ptr<internal::ICursorBackend> fCursor;

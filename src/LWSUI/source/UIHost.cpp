@@ -45,11 +45,41 @@ namespace LWSUI
         if (!listener)
             throw std::runtime_error("Cannot register UI window listener");
         listener_ = std::move(*listener);
+#ifdef LWS_HAS_WIN32_BACKEND
+        auto hitTestListener = LWS::Win32::Listen(
+            window_,
+            [this](const LWS::Win32::PlatformEvent& event) -> std::optional<LRESULT>
+            {
+                const auto* hitTest = std::get_if<LWS::Win32::NonClientHitTestEvent>(&event);
+                if (hitTest && menuBar_)
+                {
+                    const float x = float(hitTest->position.x);
+                    const float y = float(hitTest->position.y);
+                    if (menuBar_->WindowButtonEnabled(internal::MenuWindowAction::Maximize) &&
+                        menuBar_->HitWindowButton(x, y) == internal::MenuWindowAction::Maximize)
+                        return HTMAXBUTTON;
+                }
+                return std::nullopt;
+            });
+        if (!hitTestListener)
+            throw std::runtime_error("Cannot register Win32 caption hit-test listener");
+        win32HitTestListener_ = std::move(*hitTestListener);
+#endif
+    }
+    bool UIHost::SetWindowRenderTarget()
+    {
+        const bool enabled = canvas_.SetWindowTarget(window_);
+        if (enabled)
+            Invalidate(true);
+        return enabled;
     }
     UIHost::~UIHost()
     {
         *lifetime_ = nullptr;
         listener_ = {};
+#ifdef LWS_HAS_WIN32_BACKEND
+        win32HitTestListener_ = {};
+#endif
         CloseMainMenu();
         menuSession_.reset();
         CloseContextMenu();
@@ -335,6 +365,12 @@ namespace LWSUI
         const auto bitmap = canvas_.End();
         if (!current())
             return resizePending_;
+        if (canvas_.LastFrameUsedWindowTarget())
+        {
+            if (!canvas_.LastFrameSucceeded())
+                Invalidate();
+            return true;
+        }
         const auto result = window_.PresentBitmap(bitmap);
         if (result == LWS::Result::InvalidState)
         {

@@ -128,7 +128,7 @@ namespace LWSUI
             return;
         const float scale = std::min(b.width / pixels.width, b.height / pixels.height);
         const float width = pixels.width * scale, height = pixels.height * scale;
-        canvas.Image(pixels, b.x + (b.width - width) / 2, b.y + (b.height - height) / 2, width, height);
+        canvas.Image(bitmap_, b.x + (b.width - width) / 2, b.y + (b.height - height) / 2, width, height);
     }
     bool Button::Finish(EditPhase phase)
     {
@@ -443,9 +443,22 @@ namespace LWSUI
             const auto thumb = Thumb();
             const bool onThumb = thumb.Contains(input.x, input.y);
             const bool vertical = orientation_ == Orientation::Vertical;
-            grab_ = onThumb ? ((vertical ? input.y - thumb.y : input.x - thumb.x) /
-                               std::max(1.f, vertical ? thumb.height : thumb.width))
-                            : .5f;
+            if (!onThumb)
+            {
+                const float axis = vertical ? input.y : input.x;
+                const float thumbStart = vertical ? thumb.y : thumb.x;
+                // Value is normalized to the scrollable range, so a viewport-sized page is page / (1 - page).
+                const double pageStep = page_ < 1 ? page_ / (1 - page_) : 0;
+                const double target = std::clamp(value_ + (axis < thumbStart ? -pageStep : pageStep), 0., 1.);
+                if (target != value_)
+                {
+                    SetValue(target);
+                    OnEdit.Raise(value_, EditPhase::Commit);
+                }
+                return true;
+            }
+            grab_ = (vertical ? input.y - thumb.y : input.x - thumb.x) /
+                    std::max(1.f, vertical ? thumb.height : thumb.width);
             resolutionDragging_ = dynamicResolution_ && contentRange_ > 0;
             lastAxis_ = vertical ? input.y : input.x;
             lastCrossAxis_ = vertical ? input.x : input.y;
@@ -455,12 +468,6 @@ namespace LWSUI
                 dragging_ = true;
                 Capture();
                 UpdateSpeed(input.x, input.y);
-                if (resolutionDragging_ && dragging_ && !onThumb)
-                {
-                    value_ = Fraction(input.x, input.y);
-                    OnEdit.Raise(value_, EditPhase::Preview);
-                    Invalidate();
-                }
                 return true;
             }
         }

@@ -872,7 +872,7 @@ int main(int argc, char** argv)
                                 host.Update();
                                 auto* bar = static_cast<ScrollBar*>(grid->Children()[0].get());
                                 const auto b = bar->Bounds(), area = grid->Bounds();
-                                const float x = b.x + b.width / 2, y = b.y + b.height / 2;
+                                const float x = b.x + b.width / 2, y = b.y + 2;
                                 const float inwardX = b.x - area.width * .5f - 1;
                                 pointer({.kind = InputKind::Down, .x = x, .y = y});
                                 const auto before = grid->PreciseScrollOffset().height;
@@ -904,7 +904,8 @@ int main(int argc, char** argv)
                                     if (!bar->Visible()) continue;
                                     const auto b = bar->Bounds(), area = grid->Bounds();
                                     const bool vertical = axis == 0;
-                                    const float x = b.x + b.width / 2, y = b.y + b.height / 2;
+                                    const float x = b.x + (vertical ? b.width / 2 : 2),
+                                                y = b.y + (vertical ? 2 : b.height / 2);
                                     pointer({.kind = InputKind::Down, .x = x, .y = y});
                                     const float outwardX = vertical ? b.x + b.width + area.width * .1f + 1 : x;
                                     const float outwardY = vertical ? y : b.y + b.height + area.height * .1f + 1;
@@ -933,9 +934,11 @@ int main(int argc, char** argv)
                                 host.Update();
                                 if (!grid->CellBounds({1, "c1000"}) || wide->reads - reads > 2000)
                                     throw std::runtime_error("Wide grid did not reach the final column with bounded reads");
+                                grid->SetPreciseScrollOffset(0, 0);
+                                host.Update();
                                 auto* horizontal = static_cast<ScrollBar*>(grid->Children()[1].get());
                                 const auto bar = horizontal->Bounds(), area = grid->Bounds();
-                                const float x = bar.x + bar.width - 5, y = bar.y + bar.height / 2;
+                                const float x = bar.x + 2, y = bar.y + bar.height / 2;
                                 pointer({.kind = InputKind::Down, .x = x, .y = y});
                                 pointer({.kind = InputKind::Move, .x = x, .y = area.y});
                                 if (!horizontal->ResolutionDragging() || horizontal->ScrollSpeed() >= 100)

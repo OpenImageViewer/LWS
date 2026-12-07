@@ -60,7 +60,9 @@ namespace LWS
         CloseButton = 1U << 1,
         ResizableBorder = 1U << 2,
         MinimizeButton = 1U << 3,
-        MaximizeButton = 1U << 4
+        MaximizeButton = 1U << 4,
+        /// Adds native maximize support without a native caption, for custom-drawn caption controls.
+        CaptionlessMaximizeButton = 1U << 5
     };
 
     LLUTILS_DEFINE_ENUM_CLASS_FLAG_OPERATIONS(WindowStyle)

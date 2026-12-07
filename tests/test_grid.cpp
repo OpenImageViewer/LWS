@@ -490,7 +490,6 @@ TEST_CASE("Outward acceleration uses bounded multipliers and continuous relative
 {
     for (auto orientation : {Orientation::Vertical, Orientation::Horizontal})
         for (bool mirrored : {false, true})
-            for (bool track : {false, true})
             {
                 ScrollBar bar;
                 const bool vertical = orientation == Orientation::Vertical;
@@ -502,7 +501,8 @@ TEST_CASE("Outward acceleration uses bounded multipliers and continuous relative
                 bar.ConfigureResolution({0, 0, 400, 400}, 1000000, 28);
                 bar.SetDynamicResolution(true);
                 REQUIRE_FALSE(bar.OutwardAcceleration());
-                const float cross = origin + 10, axis = track ? 300 : 200;
+                // Start on the thumb; empty-track presses page by one viewport now.
+                const float cross = origin + 10, axis = 200;
                 const float outer = mirrored ? 0 : 400, sign = mirrored ? -1 : 1;
                 const auto input = [&](InputKind kind, float perpendicular, float along)
                 {
@@ -631,7 +631,7 @@ TEST_CASE("Outward acceleration options propagate and cancel captured container 
             if (!bar->Visible()) continue;
             const auto b = bar->Bounds(), area = container->Bounds();
             const bool vertical = i == 0;
-            const float x = b.x + b.width / 2, y = b.y + b.height / 2;
+            const float x = b.x + (vertical ? b.width / 2 : 2), y = b.y + (vertical ? 2 : b.height / 2);
             REQUIRE(env.host->Route({.kind = InputKind::Down, .x = x, .y = y}));
             REQUIRE(env.host->Route({.kind = InputKind::Move,
                 .x = vertical ? b.x + b.width + area.width * .2f : x,
@@ -644,7 +644,10 @@ TEST_CASE("Outward acceleration options propagate and cancel captured container 
         }
         auto* bar = static_cast<ScrollBar*>(container->Children()[0].get());
         const auto b = bar->Bounds();
-        REQUIRE(env.host->Route({.kind = InputKind::Down, .x = b.x + b.width / 2, .y = b.y + b.height / 2}));
+        const bool vertical = bar->GetOrientation() == Orientation::Vertical;
+        REQUIRE(env.host->Route({.kind = InputKind::Down,
+                                 .x = b.x + (vertical ? b.width / 2 : 2),
+                                 .y = b.y + (vertical ? 2 : b.height / 2)}));
         if (grid)
         {
             auto options = grid->Options();
@@ -810,57 +813,43 @@ TEST_CASE("Dynamic resolution handles opposite edges limits and lifecycle", "[ui
     REQUIRE_THROWS(bar.ConfigureResolution({0, 0, 400, 400}, 100, 0));
 }
 
-
-TEST_CASE("Track presses engage dynamic resolution and release applies final motion", "[ui][grid][scrollbar]")
+TEST_CASE("Empty scrollbar track pages by the visible extent", "[ui][grid][scrollbar]")
 {
     for (auto orientation : {Orientation::Vertical, Orientation::Horizontal})
     {
         ScrollBar bar;
-        bar.SetResolutionFraction(1);
-        bar.SetInwardDistance(.45);
         const bool vertical = orientation == Orientation::Vertical;
         bar.SetOrientation(orientation);
         bar.Arrange(vertical ? Rect{380, 0, 20, 400} : Rect{0, 380, 400, 20});
-        bar.SetPage(.1);
-        bar.ConfigureResolution({0, 0, 400, 400}, 1000000, 28);
+        bar.SetPage(.25);
+        bar.ConfigureResolution({0, 0, 400, 400}, 900, 28);
         bar.SetDynamicResolution(true);
-        const auto input = [&](InputKind kind, float cross, float axis, LWS::MouseButton button = LWS::MouseButton::Left)
-        {
-            return bar.Dispatch({.kind = kind, .x = vertical ? cross : axis, .y = vertical ? axis : cross, .button = button});
-        };
-        for (float cross : {380.f, 390.f, 399.f})
-        {
-            bar.SetValue(.1);
-            input(InputKind::Down, cross, 300);
-            REQUIRE(bar.Value() > .7);
-            REQUIRE(bar.ResolutionDragging());
-            input(InputKind::Move, 200, 300);
-            const double jumped = bar.Value();
-            REQUIRE(bar.ScrollSpeed() == Catch::Approx(1));
-            input(InputKind::Up, 200, 301, LWS::MouseButton::Right);
-            REQUIRE(bar.ResolutionDragging());
-            REQUIRE(bar.Value() == jumped);
-            input(InputKind::Down, 200, 301);
-            REQUIRE(bar.Value() == jumped);
-            input(InputKind::Up, 200, 301);
-            REQUIRE(bar.Value() == Catch::Approx(jumped + 28. / 1000000));
-            REQUIRE_FALSE(bar.ResolutionDragging());
-            REQUIRE(bar.ScrollSpeed() == 100);
-            bar.SetValue(.1);
-            input(InputKind::Down, cross, 300);
-            input(InputKind::Cancel, 200, 300);
-            REQUIRE(bar.Value() == Catch::Approx(.1));
-        }
+        bar.SetValue(.25);
+        std::vector<std::pair<double, EditPhase>> edits;
+        auto edit = bar.OnEdit.Connect([&](double value, EditPhase phase) { edits.emplace_back(value, phase); });
+        const auto input = [&](InputKind kind, float axis)
+        { return bar.Dispatch({.kind = kind, .x = vertical ? 390.f : axis, .y = vertical ? axis : 390.f}); };
+
+        REQUIRE(input(InputKind::Down, 250));  // Track below the thumb.
+        CHECK(bar.Value() == Catch::Approx(.25 + .25 / .75));
+        CHECK_FALSE(bar.ResolutionDragging());
+        REQUIRE(edits.size() == 1);
+        CHECK((edits.back() == std::pair{bar.Value(), EditPhase::Commit}));
+
+        REQUIRE(input(InputKind::Down, 50));  // Track above the moved thumb.
+        CHECK(bar.Value() == Catch::Approx(.25));
+        CHECK_FALSE(bar.ResolutionDragging());
+        REQUIRE(edits.size() == 2);
+
         bar.SetValue(.1);
-        auto disable = bar.OnScrollSpeed.Connect([&](double speed)
-        {
-            if (speed < 100) bar.SetDynamicResolution(false);
-        });
-        input(InputKind::Down, 390, 300);
-        input(InputKind::Move, 200, 301);
-        REQUIRE_FALSE(bar.ResolutionDragging());
-        REQUIRE(bar.Value() == Catch::Approx(.1));
-        REQUIRE(bar.ScrollSpeed() == 100);
+        REQUIRE(input(InputKind::Down, 10));  // One page before the thumb clamps to the beginning.
+        CHECK(bar.Value() == 0);
+        REQUIRE(edits.size() == 3);
+
+        REQUIRE(input(InputKind::Down, 50));  // Press the thumb itself; dynamic dragging remains available there.
+        CHECK(bar.ResolutionDragging());
+        input(InputKind::Up, 50);
+        CHECK_FALSE(bar.ResolutionDragging());
     }
 }
 TEST_CASE("Host routes captured scrollbar movement and cancels native lifecycle events", "[ui][grid][scrollbar]")
@@ -882,7 +871,10 @@ TEST_CASE("Host routes captured scrollbar movement and cancels native lifecycle 
         grid->SetPreciseScrollOffset(0, 0);
         env.host->Update();
         const auto b = bar->Bounds();
-        REQUIRE(env.host->Route({.kind = InputKind::Down, .x = b.x + b.width / 2, .y = b.y + b.height / 2}));
+        const bool vertical = bar->GetOrientation() == Orientation::Vertical;
+        REQUIRE(env.host->Route({.kind = InputKind::Down,
+                                 .x = b.x + (vertical ? b.width / 2 : 2),
+                                 .y = b.y + (vertical ? 2 : b.height / 2)}));
         REQUIRE(bar->ResolutionDragging());
         REQUIRE(internal::UIHostTestAccess::Captured(*env.host) == bar);
         return b;
@@ -1157,7 +1149,7 @@ TEST_CASE("Two-axis ScrollView preserves child input and dynamic captured drags"
     {
         const auto b = bar->Bounds();
         const bool v = bar == vertical;
-        const float x = b.x + b.width / 2, y = b.y + b.height / 2;
+        const float x = b.x + (v ? b.width / 2 : 2), y = b.y + (v ? 2 : b.height / 2);
         REQUIRE(env.host->Route({.kind = InputKind::Down, .x = x, .y = y}));
         REQUIRE(bar->ResolutionDragging());
         const auto before = scroll->ScrollOffset();

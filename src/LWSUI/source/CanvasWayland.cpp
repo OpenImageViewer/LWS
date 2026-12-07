@@ -85,6 +85,10 @@ namespace LWSUI
     };
     Canvas::Canvas() : impl_(std::make_unique<Impl>()) {}
     Canvas::~Canvas() = default;
+    bool Canvas::SetWindowTarget(LWS::Window&)
+    {
+        return false;
+    }
     void Canvas::Begin(int width, int height, LWS::ContentScale scale)
     {
         auto& c = *impl_;
@@ -260,6 +264,11 @@ namespace LWSUI
         cairo_fill(c);
         cairo_restore(c);
         cairo_surface_destroy(surface);
+    }
+    void Canvas::Image(const LWS::BitmapSharedPtr& source, float x, float y, float width, float height)
+    {
+        if (source)
+            Image(source->GetBuffer(), x, y, width, height);
     }
     float Canvas::Measure(std::string_view text, const FontSpec& font)
     {

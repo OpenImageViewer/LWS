@@ -1732,10 +1732,12 @@ TEST_CASE("Dropdown windows host scrolling and keyboard layout locally", "[ui][m
     REQUIRE(panel->Offset() > 0);
     env.host().Update();
     REQUIRE(panel->RowRect(0).y < 0);
+    panel->SetScrollOffset(0, 0);
+    env.host().Update();
     const auto bounds = panel->Bounds();
     const float x = bounds.width - panel->Style().scrollbarMargin - panel->Style().scrollbarWidth / 2;
     REQUIRE(dynamic_cast<LWSUI::ScrollBar*>(panel->HitTest(x, bounds.height / 2)));
-    REQUIRE(session.PanelInput(0, {.kind = LWSUI::InputKind::Down, .x = x, .y = bounds.height / 2}));
+    REQUIRE(session.PanelInput(0, {.kind = LWSUI::InputKind::Down, .x = x, .y = 2}));
     #ifdef LWS_HAS_WIN32_BACKEND
     REQUIRE(GetCapture() == Hwnd(*session.LevelWindow(0)));
     #endif

@@ -50,6 +50,13 @@ namespace LWS::Win32
         bool active;
     };
 
+    struct NonClientHitTestEvent
+    {
+        // Client-area position in logical units. Returning HTMAXBUTTON enables Windows 11 Snap Layouts
+        // over a custom-drawn maximize button.
+        Point position;
+    };
+
     struct CopyDataEvent
     {
         uintptr_t identifier;
@@ -66,8 +73,8 @@ namespace LWS::Win32
         int16_t y;
     };
 
-    using PlatformEvent =
-        std::variant<PaintEvent, VerticalScrollEvent, KeyEvent, ActivationEvent, CopyDataEvent, NotificationIconEvent>;
+    using PlatformEvent = std::variant<PaintEvent, VerticalScrollEvent, KeyEvent, ActivationEvent,
+                                       NonClientHitTestEvent, CopyDataEvent, NotificationIconEvent>;
     // A result handles the native message; nullopt continues LWS and Win32 default handling.
     using PlatformCallback = std::move_only_function<std::optional<LRESULT>(const PlatformEvent&)>;
 }  // namespace LWS::Win32

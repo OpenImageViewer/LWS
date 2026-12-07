@@ -600,6 +600,30 @@ namespace LWS
         return IsCreated() ? impl_->backend->getSnappingState() : WindowSnappingState{impl_->config.snappingRole};
     }
 
+    Result Window::RestoreSnappingAttachment(Window& leader)
+    {
+        if (!IsCreated() || !leader.IsCreated())
+            return Result::InvalidState;
+        if (this == &leader || &platform_ != &leader.platform_)
+            return Result::InvalidArgument;
+        if (impl_->parent != nullptr || leader.impl_->parent != nullptr || impl_->externalChild ||
+            leader.impl_->externalChild || impl_->config.popupPlacement || leader.impl_->config.popupPlacement)
+            return Result::NotSupported;
+        if (platform_.GetBackendId() != BackendId::Win32)
+            return Result::NotSupported;
+        if (impl_->config.snappingRole != WindowSnappingRole::Follower ||
+            leader.impl_->config.snappingRole != WindowSnappingRole::Leader)
+            return Result::InvalidState;
+        const auto allowsOtherWindows = [](WindowSnappingMode mode)
+        { return mode == WindowSnappingMode::OtherWindows || mode == WindowSnappingMode::ScreenEdgesAndOtherWindows; };
+        if (!allowsOtherWindows(impl_->config.snappingMode) || !allowsOtherWindows(leader.impl_->config.snappingMode))
+            return Result::NotSupported;
+
+        const internal::WindowBackendAccess::DispatchScope followerDispatch(*this);
+        const internal::WindowBackendAccess::DispatchScope leaderDispatch(leader);
+        return impl_->backend->restoreSnappingAttachment(*leader.impl_->backend);
+    }
+
     Result Window::ReleaseSnappingAttachments()
     {
         if (!IsCreated())
@@ -798,8 +822,8 @@ namespace LWS
         if (preview != nullptr)
         {
             const auto layout = internal::validateBitmapBuffer(*preview);
-            if (!layout || hotspot.x < 0 || hotspot.y < 0 ||
-                static_cast<uint32_t>(hotspot.x) >= preview->width || static_cast<uint32_t>(hotspot.y) >= preview->height)
+            if (!layout || hotspot.x < 0 || hotspot.y < 0 || static_cast<uint32_t>(hotspot.x) >= preview->width ||
+                static_cast<uint32_t>(hotspot.y) >= preview->height)
                 return Result::InvalidArgument;
         }
         return impl_->backend->beginFileDrag(path, preview, hotspot);

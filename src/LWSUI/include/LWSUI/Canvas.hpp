@@ -7,6 +7,10 @@
 #include <memory>
 #include <string_view>
 #include <vector>
+namespace LWS
+{
+    class Window;
+}
 namespace LWSUI
 {
     struct Size
@@ -19,6 +23,8 @@ namespace LWSUI
 
         Canvas();
         ~Canvas();
+        // Use a native window render target when the backend supports it. Otherwise Begin/End retain bitmap output.
+        bool SetWindowTarget(LWS::Window& window);
         void Begin(int width, int height, LWS::ContentScale scale = {});
         LWS::ContentScale Scale() const { return scale_; }
         void Fill(float x, float y, float width, float height, LLUtils::Color color);
@@ -35,6 +41,8 @@ namespace LWSUI
         void FillCircle(float centerX, float centerY, float radius, LLUtils::Color color);
         void StrokeCircle(float centerX, float centerY, float radius, float thickness, LLUtils::Color color);
         void Image(const LWS::BitmapBuffer& image, float x, float y, float width, float height);
+        // Shared immutable images can be retained as native render resources between frames.
+        void Image(const LWS::BitmapSharedPtr& image, float x, float y, float width, float height);
         float Measure(std::string_view text, const FontSpec& font = {});
         Size MeasureText(std::string_view text, float width, const FontSpec& font, bool wrap);
         // Returns a UTF-8 insertion offset using native direction/cluster hit testing.
@@ -85,6 +93,8 @@ namespace LWSUI
             double left_, top_, right_, bottom_;
         };
         LWS::BitmapBuffer End();
+        bool LastFrameUsedWindowTarget() const { return lastFrameUsedWindowTarget_; }
+        bool LastFrameSucceeded() const { return lastFrameSucceeded_; }
 
       private:
 
@@ -104,5 +114,7 @@ namespace LWSUI
         struct Impl;
         std::unique_ptr<Impl> impl_;
         LWS::ContentScale scale_;
+        bool lastFrameUsedWindowTarget_ = false;
+        bool lastFrameSucceeded_ = true;
     };
 }  // namespace LWSUI

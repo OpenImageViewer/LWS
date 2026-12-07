@@ -64,6 +64,7 @@ namespace
     struct SnapCandidates
     {
         HWND movingWindow;
+        LWS::WindowBackendWin32* movingBackend;
         RECT moving;
         LONG threshold;
         LONG dx{};
@@ -72,7 +73,6 @@ namespace
         LONG bestY;
         HWND targetX{};
         HWND targetY{};
-        const std::vector<HWND>* excluded{};
 
         void considerX(LONG delta, HWND target)
         {
@@ -236,6 +236,14 @@ namespace
     LWS::Point logicalFromPhysical(LWS::Point point, UINT dpi)
     {
         return {logicalFromPhysical(point.x, dpi), logicalFromPhysical(point.y, dpi)};
+    }
+
+    std::optional<LWS::Point> logicalClientFromScreen(HWND window, LPARAM position, UINT dpi)
+    {
+        POINT point{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+        if (!ScreenToClient(window, &point))
+            return std::nullopt;
+        return logicalFromPhysical(LWS::Point{point.x, point.y}, dpi);
     }
 
     LWS::Size outerSizeForLogicalClient(LWS::Size clientSize, DWORD style, DWORD extendedStyle, UINT dpi,
@@ -1305,12 +1313,19 @@ namespace LWS
         return Result::Success;
     }
 
-    Result WindowBackendWin32::beginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview, Point hotspot)
+    Result WindowBackendWin32::beginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview,
+                                             Point hotspot)
     {
-        if (fHwnd == nullptr) return Result::InvalidState;
-        if (fFileDragActive) return Result::InvalidState;
+        if (fHwnd == nullptr)
+            return Result::InvalidState;
+        if (fFileDragActive)
+            return Result::InvalidState;
         fFileDragActive = true;
-        struct Reset { bool& active; ~Reset() { active = false; } } reset{fFileDragActive};
+        struct Reset
+        {
+            bool& active;
+            ~Reset() { active = false; }
+        } reset{fFileDragActive};
         return internal::beginFileDrag(fHwnd, fDragAndDrop.get(), path, preview, hotspot);
     }
 
@@ -1443,19 +1458,20 @@ namespace LWS
     BOOL CALLBACK WindowBackendWin32::collectSnapWindow(HWND window, LPARAM data)
     {
         auto& candidates = *reinterpret_cast<SnapCandidates*>(data);
-        if (window == candidates.movingWindow ||
-            (candidates.excluded != nullptr &&
-             std::ranges::find(*candidates.excluded, window) != candidates.excluded->end()) ||
-            !IsWindowVisible(window) || IsIconic(window) ||
-            (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0)
+        if (window == candidates.movingWindow || !IsWindowVisible(window) || !IsWindowEnabled(window) ||
+            IsIconic(window) || (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0)
             return TRUE;
-        auto* moving = snappingReference(candidates.movingWindow).get();
         auto* target = snappingReference(window).get();
-        if (moving != nullptr && target != nullptr &&
-            &moving->owner().GetPlatformContext() == &target->owner().GetPlatformContext() &&
-            target->fSnappingMode != WindowSnappingMode::OtherWindows &&
-            target->fSnappingMode != WindowSnappingMode::ScreenEdgesAndOtherWindows)
-            return TRUE;
+        if (auto* moving = candidates.movingBackend;
+            moving != nullptr && target != nullptr &&
+            &moving->owner().GetPlatformContext() == &target->owner().GetPlatformContext())
+        {
+            if ((target->fSnappingMode != WindowSnappingMode::OtherWindows &&
+                 target->fSnappingMode != WindowSnappingMode::ScreenEdgesAndOtherWindows) ||
+                std::ranges::any_of(moving->fSnappingFollowers,
+                                    [target](const auto& follower) { return follower.get() == target; }))
+                return TRUE;
+        }
         DWORD cloaked{};
         const auto attribute = dwmAttribute();
         // DWMWA_CLOAKED excludes windows on inactive virtual desktops.
@@ -1470,8 +1486,8 @@ namespace LWS
     bool WindowBackendWin32::allowsWindowSnapping() const
     {
         return !fDestroyingSnapping && owner().IsCreated() && fParentWindow == nullptr && !fPopupPlacement &&
-               fFullScreenState == internal::FullScreenState::Windowed && IsWindowVisible(fHwnd) && !IsIconic(fHwnd) &&
-               !IsZoomed(fHwnd) &&
+               fFullScreenState == internal::FullScreenState::Windowed && IsWindowVisible(fHwnd) &&
+               IsWindowEnabled(fHwnd) && !IsIconic(fHwnd) && !IsZoomed(fHwnd) &&
                (fSnappingMode == WindowSnappingMode::OtherWindows ||
                 fSnappingMode == WindowSnappingMode::ScreenEdgesAndOtherWindows);
     }
@@ -1479,6 +1495,83 @@ namespace LWS
     WindowSnappingState WindowBackendWin32::getSnappingState() const
     {
         return {fSnappingRole, fSnappingLeader.get() != nullptr, fSnappingFollowers.size()};
+    }
+
+    WindowBackendWin32::SnappingEdge WindowBackendWin32::touchingEdge(const RECT& follower, const RECT& leader)
+    {
+        const bool verticalOverlap = follower.top < leader.bottom && follower.bottom > leader.top;
+        if (verticalOverlap && std::abs(int64_t(follower.left) - leader.right) <= 1)
+            return SnappingEdge::Left;
+        if (verticalOverlap && std::abs(int64_t(follower.right) - leader.left) <= 1)
+            return SnappingEdge::Right;
+
+        const bool horizontalOverlap = follower.left < leader.right && follower.right > leader.left;
+        if (horizontalOverlap && std::abs(int64_t(follower.top) - leader.bottom) <= 1)
+            return SnappingEdge::Top;
+        if (horizontalOverlap && std::abs(int64_t(follower.bottom) - leader.top) <= 1)
+            return SnappingEdge::Bottom;
+        return SnappingEdge::None;
+    }
+
+    Result WindowBackendWin32::restoreSnappingAttachment(internal::IWindowBackend& leaderBackend)
+    {
+        auto* leader = dynamic_cast<WindowBackendWin32*>(&leaderBackend);
+        if (leader == nullptr || leader == this)
+            return Result::InvalidArgument;
+        if (!allowsWindowSnapping() || !leader->allowsWindowSnapping())
+            return Result::InvalidState;
+        if (fSnappingRole != WindowSnappingRole::Follower || leader->fSnappingRole != WindowSnappingRole::Leader ||
+            fSnappingLeader.get() != nullptr)
+            return Result::InvalidState;
+
+        RECT followerOuter{}, leaderOuter{};
+        if (!GetWindowRect(fHwnd, &followerOuter) || !GetWindowRect(leader->fHwnd, &leaderOuter))
+            return Result::Failure;
+        const RECT follower = visibleWindowRectangle(fHwnd, followerOuter);
+        const RECT target = visibleWindowRectangle(leader->fHwnd, leaderOuter);
+        struct Alignment
+        {
+            int64_t distance;
+            LONG dx, dy;
+            SnappingEdge edge;
+        };
+        std::optional<Alignment> best;
+        const auto consider = [&](bool overlaps, LONG dx, LONG dy, SnappingEdge edge, int64_t distance)
+        {
+            if (overlaps && (!best || distance < best->distance))
+                best = Alignment{distance, dx, dy, edge};
+        };
+        const bool verticalOverlap = follower.top < target.bottom && follower.bottom > target.top;
+        const bool horizontalOverlap = follower.left < target.right && follower.right > target.left;
+        consider(verticalOverlap, target.right - follower.left, 0, SnappingEdge::Left,
+                 std::abs(int64_t(target.right) - follower.left));
+        consider(verticalOverlap, target.left - follower.right, 0, SnappingEdge::Right,
+                 std::abs(int64_t(target.left) - follower.right));
+        consider(horizontalOverlap, 0, target.bottom - follower.top, SnappingEdge::Top,
+                 std::abs(int64_t(target.bottom) - follower.top));
+        consider(horizontalOverlap, 0, target.top - follower.bottom, SnappingEdge::Bottom,
+                 std::abs(int64_t(target.top) - follower.bottom));
+        if (!best || best->distance > std::max<LONG>(1, physicalFromLogical(12, fDpi)))
+            return Result::InvalidArgument;
+
+        if ((best->dx != 0 || best->dy != 0) &&
+            !SetWindowPos(fHwnd, nullptr, followerOuter.left + best->dx, followerOuter.top + best->dy, 0, 0,
+                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+            return Result::Failure;
+        if (!GetWindowRect(fHwnd, &followerOuter))
+            return Result::Failure;
+        const RECT alignedFollower = visibleWindowRectangle(fHwnd, followerOuter);
+        const RECT alignedTarget = visibleWindowRectangle(leader->fHwnd, leaderOuter);
+        if (touchingEdge(alignedFollower, alignedTarget) != best->edge)
+            return Result::Failure;
+
+        leader->fSnappingFollowers.push_back(snappingReference());
+        fSnappingLeader = leader->snappingReference();
+        fSnappingLeaderEdge = best->edge;
+        notifySnappingState();
+        if (auto* current = leader->snappingReference().get())
+            current->notifySnappingState();
+        return Result::Success;
     }
 
     void WindowBackendWin32::notifySnappingState()
@@ -1505,10 +1598,12 @@ namespace LWS
             changed.push_back(fSnappingLeader);
         }
         fSnappingLeader = {};
+        fSnappingLeaderEdge = SnappingEdge::None;
         for (const auto& follower : std::exchange(fSnappingFollowers, {}))
             if (auto* peer = follower.get())
             {
                 peer->fSnappingLeader = {};
+                peer->fSnappingLeaderEdge = SnappingEdge::None;
                 ++peer->fAttachmentRevision;
                 peer->fPendingAttachments.clear();
                 if (cancelDrag && peer->fInSnappingDrag)
@@ -1552,6 +1647,18 @@ namespace LWS
         clearAttachments(false);
     }
 
+    bool WindowBackendWin32::remainsSnappedToLeader(const RECT& followerRectangle) const
+    {
+        auto* leader = fSnappingLeader.get();
+        RECT leaderOuter{};
+        if (leader == nullptr || !GetWindowRect(leader->fHwnd, &leaderOuter))
+            return false;
+
+        const RECT follower = visibleWindowRectangle(fHwnd, followerRectangle);
+        const RECT target = visibleWindowRectangle(leader->fHwnd, leaderOuter);
+        return touchingEdge(follower, target) == fSnappingLeaderEdge;
+    }
+
     void WindowBackendWin32::commitSnapAttachments()
     {
         const auto pending = std::exchange(fPendingAttachments, {});
@@ -1577,14 +1684,12 @@ namespace LWS
                 continue;
             const RECT frame = visibleWindowRectangle(fHwnd, outer);
             const RECT other = visibleWindowRectangle(peer->fHwnd, targetOuter);
-            const bool side = (std::abs(frame.left - other.right) <= 1 || std::abs(frame.right - other.left) <= 1) &&
-                              frame.top < other.bottom && frame.bottom > other.top;
-            const bool above = (std::abs(frame.top - other.bottom) <= 1 || std::abs(frame.bottom - other.top) <= 1) &&
-                               frame.left < other.right && frame.right > other.left;
-            if (side || above)
+            const auto attachmentEdge = touchingEdge(frame, other);
+            if (attachmentEdge != SnappingEdge::None)
             {
                 leader->fSnappingFollowers.push_back(follower->snappingReference());
                 follower->fSnappingLeader = leader->snappingReference();
+                follower->fSnappingLeaderEdge = attachmentEdge;
                 notifySnappingState();
                 if (auto* current = reference.get())
                     current->notifySnappingState();
@@ -1609,7 +1714,8 @@ namespace LWS
             return;
         if (fSnappingLeader.get() != nullptr)
         {
-            detachForMovement();
+            if (!fInSnappingDrag || !remainsSnappedToLeader(outer))
+                detachForMovement();
             return;
         }
         if (fSnappingFollowers.empty())
@@ -1671,6 +1777,8 @@ namespace LWS
         if (!GetWindowRect(fHwnd, &outer))
             return;
         const auto self = snappingReference();
+        const auto previousLeader = fSnappingDragLeader;
+        const auto previousEdge = fSnappingDragLeaderEdge;
         if (fSnappingLeader.get() != nullptr && (rectangle.left != outer.left || rectangle.top != outer.top))
         {
             detachForMovement();
@@ -1690,18 +1798,79 @@ namespace LWS
                                  rectangle.right + frame.right - outer.right,
                                  rectangle.bottom + frame.bottom - outer.bottom};
         const LONG threshold = std::max(1, physicalFromLogical(12, fDpi));
-        std::vector<HWND> excluded;
-        for (const auto& reference : fSnappingFollowers)
-            if (auto* peer = reference.get())
-                excluded.push_back(peer->fHwnd);
-        SnapCandidates candidates{fHwnd, proposedFrame, threshold, 0, 0, threshold + 1, threshold + 1};
-        candidates.excluded = &excluded;
+        SnapCandidates candidates{fHwnd, this, proposedFrame, threshold, 0, 0, threshold + 1, threshold + 1};
+        struct AttachedTitleSnap
+        {
+            LONG dx, dy;
+            HWND leader;
+        };
+        std::optional<AttachedTitleSnap> attachedTitleSnap;
+
+        // A side-by-side attachment cannot use normal window-edge snapping to align title bars because
+        // the windows do not overlap on that axis. Preserve the attached edge and snap the perpendicular
+        // title edge against the former leader while the user slides the follower along it.
+        if (auto* leader = previousLeader.get(); leader != nullptr && !fAttachmentCancelled &&
+                                                 (fSnappingMode == WindowSnappingMode::OtherWindows ||
+                                                  fSnappingMode == WindowSnappingMode::ScreenEdgesAndOtherWindows) &&
+                                                 leader->fSnappingRole == WindowSnappingRole::Leader &&
+                                                 leader->allowsWindowSnapping())
+        {
+            const bool verticalEdge = previousEdge == SnappingEdge::Left || previousEdge == SnappingEdge::Right;
+            const bool horizontalEdge = previousEdge == SnappingEdge::Top || previousEdge == SnappingEdge::Bottom;
+            const POINT dragStart = fSnappingDragStartPosition.value_or(POINT{outer.left, outer.top});
+            const int64_t moveX = int64_t(rectangle.left) - dragStart.x;
+            const int64_t moveY = int64_t(rectangle.top) - dragStart.y;
+            const bool perpendicularMove = verticalEdge     ? std::abs(moveY) > std::abs(moveX)
+                                           : horizontalEdge ? std::abs(moveX) > std::abs(moveY)
+                                                            : false;
+            RECT leaderOuter{};
+            if (perpendicularMove && GetWindowRect(leader->fHwnd, &leaderOuter))
+            {
+                const RECT leaderFrame = visibleWindowRectangle(leader->fHwnd, leaderOuter);
+                const int64_t edgeDistance = previousEdge == SnappingEdge::Left
+                                                 ? int64_t(proposedFrame.left) - leaderFrame.right
+                                             : previousEdge == SnappingEdge::Right
+                                                 ? int64_t(proposedFrame.right) - leaderFrame.left
+                                             : previousEdge == SnappingEdge::Top
+                                                 ? int64_t(proposedFrame.top) - leaderFrame.bottom
+                                             : previousEdge == SnappingEdge::Bottom
+                                                 ? int64_t(proposedFrame.bottom) - leaderFrame.top
+                                                 : std::numeric_limits<int64_t>::max();
+                if (std::abs(edgeDistance) <= threshold)
+                {
+                    const auto edgeDelta = static_cast<LONG>(-edgeDistance);
+                    if (verticalEdge)
+                    {
+                        const LONG titleDelta = leaderFrame.top - proposedFrame.top;
+                        candidates.considerX(edgeDelta, leader->fHwnd);
+                        candidates.considerY(titleDelta, leader->fHwnd);
+                        if (std::abs(int64_t(titleDelta)) <= threshold)
+                            attachedTitleSnap = AttachedTitleSnap{edgeDelta, titleDelta, leader->fHwnd};
+                    }
+                    else if (horizontalEdge)
+                    {
+                        const LONG titleDelta = leaderFrame.left - proposedFrame.left;
+                        candidates.considerY(edgeDelta, leader->fHwnd);
+                        candidates.considerX(titleDelta, leader->fHwnd);
+                        if (std::abs(int64_t(titleDelta)) <= threshold)
+                            attachedTitleSnap = AttachedTitleSnap{titleDelta, edgeDelta, leader->fHwnd};
+                    }
+                }
+            }
+        }
         if (fSnappingMode == WindowSnappingMode::ScreenEdges ||
             fSnappingMode == WindowSnappingMode::ScreenEdgesAndOtherWindows)
             EnumDisplayMonitors(nullptr, nullptr, collectSnapMonitor, reinterpret_cast<LPARAM>(&candidates));
         if (fSnappingMode == WindowSnappingMode::OtherWindows ||
             fSnappingMode == WindowSnappingMode::ScreenEdgesAndOtherWindows)
             EnumWindows(collectSnapWindow, reinterpret_cast<LPARAM>(&candidates));
+        if (attachedTitleSnap)
+        {
+            candidates.dx = attachedTitleSnap->dx;
+            candidates.dy = attachedTitleSnap->dy;
+            candidates.targetX = attachedTitleSnap->leader;
+            candidates.targetY = attachedTitleSnap->leader;
+        }
         OffsetRect(&rectangle, candidates.dx, candidates.dy);
         if (fSnappingRole != WindowSnappingRole::Independent && !fAttachmentCancelled)
             for (const HWND target : {candidates.targetX, candidates.targetY})
@@ -1741,6 +1910,11 @@ namespace LWS
                 {
                     use_default = false;
                     return_value = HTTRANSPARENT;
+                }
+                else if (const auto position = logicalClientFromScreen(hWnd, lParam, fDpi);
+                         position && dispatchPlatformEvent(Win32::NonClientHitTestEvent{*position}, return_value))
+                {
+                    use_default = false;
                 }
                 else if (hasClientTopBorder(static_cast<DWORD>(GetWindowLongPtrW(hWnd, GWL_STYLE))) && !IsZoomed(hWnd))
                 {
@@ -1955,15 +2129,27 @@ namespace LWS
                 break;
 
             case WM_ENTERSIZEMOVE:
+            {
                 fSnappingDragAnchor.Reset();
                 fPendingAttachments.clear();
+                fSnappingDragLeader = fSnappingLeader;
+                fSnappingDragLeaderEdge = fSnappingLeaderEdge;
+                RECT dragStart{};
+                if (GetWindowRect(hWnd, &dragStart))
+                    fSnappingDragStartPosition = POINT{dragStart.left, dragStart.top};
+                else
+                    fSnappingDragStartPosition.reset();
                 fInSnappingDrag = true;
                 fAttachmentCancelled = false;
                 break;
+            }
 
             case WM_EXITSIZEMOVE:
                 fSnappingDragAnchor.Reset();
                 commitSnapAttachments();
+                fSnappingDragLeader = {};
+                fSnappingDragLeaderEdge = SnappingEdge::None;
+                fSnappingDragStartPosition.reset();
                 fInSnappingDrag = false;
                 fAttachmentCancelled = false;
                 break;
@@ -1976,9 +2162,38 @@ namespace LWS
                 {
                     const Size size{current.right - current.left, current.bottom - current.top};
                     const auto previousSize = std::exchange(fSnappingSize, size);
-                    if ((placement->flags & SWP_HIDEWINDOW) != 0 || IsIconic(hWnd) || IsZoomed(hWnd) ||
-                        (previousSize && (size.x != previousSize->x || size.y != previousSize->y)))
+                    const bool sizeChanged = previousSize && (size.x != previousSize->x || size.y != previousSize->y);
+                    if ((placement->flags & SWP_HIDEWINDOW) != 0 || IsIconic(hWnd) || IsZoomed(hWnd))
                         clearAttachments();
+                    else if (sizeChanged)
+                    {
+                        if (!fInSnappingDrag)
+                            clearAttachments();
+                        else if (fSnappingLeader.get() != nullptr)
+                        {
+                            if (!remainsSnappedToLeader(current))
+                                detachForMovement();
+                        }
+                        else
+                        {
+                            const auto self = snappingReference();
+                            const auto revision = fAttachmentRevision;
+                            size_t index{};
+                            while (index < fSnappingFollowers.size() && self.get() == this &&
+                                   revision == fAttachmentRevision)
+                            {
+                                auto* follower = fSnappingFollowers[index].get();
+                                RECT followerRectangle{};
+                                if (follower != nullptr && GetWindowRect(follower->fHwnd, &followerRectangle) &&
+                                    follower->remainsSnappedToLeader(followerRectangle))
+                                    ++index;
+                                else if (follower != nullptr)
+                                    follower->clearAttachments();
+                                else
+                                    fSnappingFollowers.erase(fSnappingFollowers.begin() + index);
+                            }
+                        }
+                    }
                 }
                 break;
             }
@@ -2048,6 +2263,45 @@ namespace LWS
                 dispatchEvent(EventMouseLeave{});
                 break;
 
+            case WM_NCMOUSEMOVE:
+                if (wParam == HTMAXBUTTON)
+                {
+                    if (!fTrackingCaptionMaximizeButton)
+                    {
+                        TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE | TME_NONCLIENT, hWnd, 0};
+                        fTrackingCaptionMaximizeButton = TrackMouseEvent(&tracking) != FALSE;
+                    }
+                    if (const auto position = logicalClientFromScreen(hWnd, lParam, fDpi))
+                    {
+                        const Point delta{position->x - fLastMousePos.x, position->y - fLastMousePos.y};
+                        fLastMousePos = *position;
+                        dispatchEvent(EventMouseMove{*position, delta});
+                    }
+                }
+                else if (std::exchange(fTrackingCaptionMaximizeButton, false))
+                    dispatchEvent(EventMouseLeave{});
+                break;
+
+            case WM_NCMOUSELEAVE:
+                if (std::exchange(fTrackingCaptionMaximizeButton, false))
+                    dispatchEvent(EventMouseLeave{});
+                break;
+
+            case WM_NCLBUTTONDOWN:
+            case WM_NCLBUTTONUP:
+                if (wParam == HTMAXBUTTON)
+                    if (const auto position = logicalClientFromScreen(hWnd, lParam, fDpi))
+                    {
+                        const bool pressed = message != WM_NCLBUTTONUP;
+                        if (dispatchEvent(EventMouseButton{MouseButton::Left, pressed, *position}) ==
+                            EventResponse::Handled)
+                        {
+                            use_default = false;
+                            return_value = 0;
+                        }
+                    }
+                break;
+
             case WM_CHAR:
             {
                 wchar_t units[2]{};
@@ -2099,7 +2353,17 @@ namespace LWS
             }
 
             case WM_NCLBUTTONDBLCLK:
-                if (wParam == HTCAPTION)
+                if (wParam == HTMAXBUTTON)
+                {
+                    if (const auto position = logicalClientFromScreen(hWnd, lParam, fDpi);
+                        position && dispatchEvent(EventMouseButton{MouseButton::Left, true, *position, 2}) ==
+                                        EventResponse::Handled)
+                    {
+                        use_default = false;
+                        return_value = 0;
+                    }
+                }
+                else if (wParam == HTCAPTION)
                 {
                     POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                     RECT client{};
@@ -2262,6 +2526,8 @@ namespace LWS
             styles |= WS_SYSMENU | WS_CAPTION | WS_MINIMIZEBOX;
         if (has_style(WindowStyle::MaximizeButton))
             styles |= WS_SYSMENU | WS_CAPTION | WS_MAXIMIZEBOX;
+        if (has_style(WindowStyle::CaptionlessMaximizeButton))
+            styles |= WS_SYSMENU | WS_MAXIMIZEBOX;
         if (has_style(WindowStyle::ResizableBorder))
             styles |= WS_SIZEBOX;
 

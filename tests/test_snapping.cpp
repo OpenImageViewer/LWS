@@ -765,8 +765,8 @@ TEST_CASE("All LWS roles opt out of attracting windows when window snapping is d
     auto proposed = Rectangle(moving);
     OffsetRect(&proposed, rectangle.right + 1 - proposed.left, rectangle.top + 30 - proposed.top);
     SendMessageW(Native(moving), WM_ENTERSIZEMOVE, 0, 0);
-    for (const auto mode :
-         {Mode::OtherWindows, Mode::Disabled, Mode::ScreenEdges, Mode::ScreenEdgesAndOtherWindows, Mode::Disabled})
+    for (const auto mode : {Mode::OtherWindows, Mode::Disabled, Mode::ScreenEdges, Mode::ScreenEdgesAndOtherWindows,
+                            Mode::Disabled})
     {
         REQUIRE(target.SetSnappingMode(mode) == LWS::Result::Success);
         const auto result = Moving(moving, proposed);
@@ -863,6 +863,13 @@ TEST_CASE("Drag cursor anchors rebase on native size changes", "[window][snappin
 TEST_CASE("A slowly dragged follower can pull free and snap back to the same leader", "[window][snapping][attachments]")
 {
     SnapContext context;
+    POINT previousCursor{};
+    REQUIRE(GetCursorPos(&previousCursor));
+    struct CursorRestore
+    {
+        POINT position;
+        ~CursorRestore() { SetCursorPos(position.x, position.y); }
+    } restoreCursor{previousCursor};
     LWS::Window leader(context.platform), follower(context.platform);
     CreateSnapWindow(leader, Role::Leader, -20000, -20000);
     CreateSnapWindow(follower, Role::Follower, -19000, -19000);
@@ -880,6 +887,7 @@ TEST_CASE("A slowly dragged follower can pull free and snap back to the same lea
     SendMessageW(Native(follower), WM_ENTERSIZEMOVE, 0, 0);
     LWS::internal::WindowDragAnchor anchor;
     POINT cursor{400, 300};
+    REQUIRE(SetCursorPos(cursor.x, cursor.y));
     RECT raw = start;
     OffsetRect(&raw, 1, 0);
     anchor.Apply(raw, cursor);
@@ -890,6 +898,7 @@ TEST_CASE("A slowly dragged follower can pull free and snap back to the same lea
     for (int step = 1; step <= 100; ++step)
     {
         ++cursor.x;
+        REQUIRE(SetCursorPos(cursor.x, cursor.y));
         raw = applied;
         OffsetRect(&raw, 1, 0);
         anchor.Apply(raw, cursor);
@@ -900,6 +909,7 @@ TEST_CASE("A slowly dragged follower can pull free and snap back to the same lea
     const auto still = Rectangle(leader);
     REQUIRE(EqualRect(&stationary, &still));
     cursor.x = 400;
+    REQUIRE(SetCursorPos(cursor.x, cursor.y));
     raw = applied;
     anchor.Apply(raw, cursor);
     applied = Moving(follower, raw);

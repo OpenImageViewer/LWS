@@ -139,6 +139,10 @@ namespace LWS
         [[nodiscard]] Result SetSnappingRole(WindowSnappingRole role);
         /// Context-thread snapshot. Outside creation retains the configured role with no attachments.
         [[nodiscard]] WindowSnappingState GetSnappingState() const;
+        /// Restores this window as a snapped follower of `leader`, aligning their nearest overlapping edges when they
+        /// are within the normal snapping distance. Both windows must be visible, enabled, and correctly roled.
+        /// Unsupported on non-Win32 backends.
+        [[nodiscard]] Result RestoreSnappingAttachment(Window& leader);
         /// Idempotently detaches a follower or releases a leader's followers without changing role or mode.
         /// Requires a created window. Also cancels attachment for the current drag.
         [[nodiscard]] Result ReleaseSnappingAttachments();
@@ -167,8 +171,8 @@ namespace LWS
         [[nodiscard]] Result SetDragAndDropEnabled(bool enable);
         /// Starts an outgoing file drag. Preview pixels and hotspot are in bitmap pixels; omit the
         /// preview to use the platform's default drag image. Returns NotSupported if unavailable.
-        [[nodiscard]] Result BeginFileDrag(const std::filesystem::path& path,
-                                           const BitmapBuffer* preview = nullptr, Point hotspot = {});
+        [[nodiscard]] Result BeginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview = nullptr,
+                                           Point hotspot = {});
 
         [[nodiscard]] bool IsMouseInClientRect() const;
         [[nodiscard]] Point GetMousePosition() const;

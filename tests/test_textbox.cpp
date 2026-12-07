@@ -228,8 +228,9 @@ TEST_CASE("Multiline scrolling preserves drafts and one Tab stop", "[ui][text][m
     const auto draft = env.text->Text();
     REQUIRE(env.host->Route({.kind = InputKind::Wheel, .x = 25, .y = 25, .wheel = -1}));
     REQUIRE(env.Bar().Value() > 0);
+    REQUIRE(env.Key(K::Home, true));
     const auto bar = env.Bar().Bounds();
-    REQUIRE(env.host->Route({.kind = InputKind::Down, .x = bar.x + 2, .y = bar.y + bar.height / 2}));
+    REQUIRE(env.host->Route({.kind = InputKind::Down, .x = bar.x + bar.width / 2, .y = bar.y + 2}));
     REQUIRE(env.host->Route({.kind = InputKind::Move, .x = bar.x + 2, .y = bar.y + bar.height}));
     REQUIRE(env.host->Route({.kind = InputKind::Up, .x = bar.x + 2, .y = bar.y + bar.height}));
     REQUIRE(commits == 0);
