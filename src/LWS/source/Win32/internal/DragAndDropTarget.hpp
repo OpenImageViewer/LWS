@@ -2,7 +2,6 @@
 
 #include <Windows.h>
 #include <ShlObj.h>
-#include <ShlObj_core.h>
 #include <wrl/client.h>
 
 #include <filesystem>

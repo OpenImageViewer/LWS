@@ -406,15 +406,23 @@ TEST_CASE("DateTimePicker header arrows repeat while held", "[ui][datetimepicker
 {
     DateTimePickerFixture fixture;
     using namespace std::chrono;
+    // Use short repeat intervals but leave enough time for timer messages on a busy CI worker.
+    auto repeatTheme = fixture.host->Style();
+    repeatTheme.repeatDelayMs = 50;
+    repeatTheme.repeatIntervalMs = 50;
+    fixture.host->SetTheme(repeatTheme);
     fixture.picker->SetValue({year{2024},January,day{1}},8,9,10,false);
     fixture.picker->Open();fixture.host->Update();
     const auto popup=PopupRect(fixture);
     const float x=popup.x+330,y=popup.y+20;
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Down,.x=x,.y=y}));
-    const auto deadline=steady_clock::now()+milliseconds(520);
+    const auto deadline=steady_clock::now()+milliseconds(1500);
     while(steady_clock::now()<deadline)
     {
         std::ignore=fixture.platform.ProcessMessages();
+        // Down is routed directly through UIHost, so keep the simulated held
+        // pointer over the arrow while native timer messages are dispatched.
+        std::ignore=fixture.host->Route({.kind=LWSUI::InputKind::Move,.x=x,.y=y});
         std::this_thread::sleep_for(milliseconds(2));
     }
     REQUIRE(fixture.host->Route({.kind=LWSUI::InputKind::Up,.x=x,.y=y}));

@@ -321,12 +321,16 @@ TEST_CASE("Multiline clipboard paste normalizes paragraphs and copy retains sele
     REQUIRE(env.Key(K::A, true));
     REQUIRE(env.Key(K::C, true));
     std::string copied;
+    auto clipboardStatus = LWS::ClipboardResult::UnknownError;
     LWS::RequestClipboardText(*env.window,
                               [&](auto status, std::string value)
                               {
-                                  REQUIRE(status == LWS::ClipboardResult::Success);
+                                  clipboardStatus = status;
                                   copied = std::move(value);
                               });
+    if (clipboardStatus == LWS::ClipboardResult::AccessDenied)
+        SKIP("Windows clipboard access is unavailable");
+    REQUIRE(clipboardStatus == LWS::ClipboardResult::Success);
     REQUIRE(copied == "first\nsecond\nthird");
 }
     #endif

@@ -202,7 +202,10 @@ if(LWS_BUILD_TESTS)
 
     include(CTest)
     include(Catch)
-    catch_discover_tests(LWSTests)
+    # Native window state and input are process-wide on Windows. Keep each
+    # test case in its own process so one case cannot leak capture, focus, or
+    # timer state into another case in headless CI.
+    catch_discover_tests(LWSTests TEST_PREFIX "LWSTests.")
   endif()
 endif()
 

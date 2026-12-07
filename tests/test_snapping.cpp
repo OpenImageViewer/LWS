@@ -864,7 +864,8 @@ TEST_CASE("A slowly dragged follower can pull free and snap back to the same lea
 {
     SnapContext context;
     POINT previousCursor{};
-    REQUIRE(GetCursorPos(&previousCursor));
+    if (!GetCursorPos(&previousCursor))
+        SKIP("Windows cursor input is unavailable for native snapping drag simulation");
     struct CursorRestore
     {
         POINT position;
