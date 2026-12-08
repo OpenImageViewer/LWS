@@ -12,6 +12,7 @@ namespace LWSUI
         internal::GridLayout layout;
         internal::GridProjection projection;
         internal::GridSelection selection;
+        bool SetIndicator(const GridColumnId&, GridSortDirection);
         GridColumnId indicatorColumn;
         GridSortDirection indicatorDirection = GridSortDirection::None;
         GridColumnId sortColumn;

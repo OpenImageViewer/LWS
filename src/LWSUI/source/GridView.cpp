@@ -254,7 +254,7 @@ namespace LWSUI
             restoreViewport = true;
             std::erase_if(columns, [&](const GridColumn& column) { return !Definition(column.id); });
             if (!indicatorColumn.empty() && !Column(indicatorColumn))
-                owner.SetSortIndicator({}, GridSortDirection::None);
+                SetIndicator({}, GridSortDirection::None);
             if (!Column(sortColumn))
             {
                 sortColumn.clear();
@@ -378,7 +378,7 @@ namespace LWSUI
         impl_->horizontal->Finish(EditPhase::Cancel);
         impl_->modelConnection.Disconnect();
         impl_->model = std::move(model);
-        SetSortIndicator({}, GridSortDirection::None);
+        impl_->SetIndicator({}, GridSortDirection::None);
         impl_->sortColumn.clear();
         impl_->direction = GridSortDirection::None;
         impl_->selection.current.reset();
@@ -428,7 +428,7 @@ namespace LWSUI
         impl_->columns = std::move(columns);
         impl_->SizeContentColumns();
         if (!impl_->indicatorColumn.empty() && !impl_->Column(impl_->indicatorColumn))
-            SetSortIndicator({}, GridSortDirection::None);
+            impl_->SetIndicator({}, GridSortDirection::None);
         if (!impl_->Column(impl_->sortColumn))
         {
             impl_->sortColumn.clear();
@@ -667,11 +667,18 @@ namespace LWSUI
             return false;
         return ResizeColumn(id, impl_->ContentWidth(*c));
     }
+    bool GridView::Impl::SetIndicator(const GridColumnId& id, GridSortDirection next)
+    {
+        if (indicatorDirection == next && (next == GridSortDirection::None || indicatorColumn == id))
+            return false;
+        indicatorColumn = next == GridSortDirection::None ? GridColumnId{} : id;
+        indicatorDirection = next;
+        return true;
+    }
     void GridView::SetSortIndicator(const GridColumnId& id, GridSortDirection direction)
     {
-        impl_->indicatorColumn = direction == GridSortDirection::None ? GridColumnId{} : id;
-        impl_->indicatorDirection = direction;
-        Invalidate();
+        if (impl_->SetIndicator(id, direction))
+            Invalidate();
     }
 
     bool GridView::Sort(const GridColumnId& id, GridSortDirection direction)
@@ -689,7 +696,7 @@ namespace LWSUI
             return false;
         impl_->sortColumn = direction == GridSortDirection::None ? GridColumnId{} : id;
         impl_->direction = direction;
-        SetSortIndicator(impl_->sortColumn, direction);
+        impl_->SetIndicator(impl_->sortColumn, direction);
         impl_->Rebuild();
         Invalidate(true);
         OnSorted.Raise(event);
