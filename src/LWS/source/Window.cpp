@@ -987,6 +987,11 @@ namespace LWS
         return Listen(std::move(callback), false);
     }
 
+    std::expected<EventConnection, Result> Window::ListenBeforeUserCallbacks(EventCallback callback)
+    {
+        return Listen(std::move(callback), true);
+    }
+
     std::expected<EventConnection, Result> Window::Listen(EventCallback callback, bool beforeUserCallbacks)
     {
         platform_.AssertCurrentThread();

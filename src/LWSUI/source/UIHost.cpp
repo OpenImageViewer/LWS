@@ -167,6 +167,19 @@ namespace LWSUI
         if (menuSession_)
             menuSession_->Close();
     }
+    std::expected<LWS::EventConnection, LWS::Result> UIHost::RegisterMenuDismissalSurface(LWS::Window& surface)
+    {
+        if (&surface.GetPlatformContext() != &window_.GetPlatformContext())
+            return std::unexpected(LWS::Result::InvalidArgument);
+        return surface.ListenBeforeUserCallbacks(
+            [weak = std::weak_ptr(lifetime_)](const LWS::AnyEvent& event)
+            {
+                if (const auto* button = std::get_if<LWS::EventMouseButton>(&event); button && button->pressed)
+                    if (const auto lifetime = weak.lock(); lifetime && *lifetime && (*lifetime)->HasOpenMenu())
+                        (*lifetime)->CloseMainMenu();
+                return LWS::EventResponse::Unhandled;
+            });
+    }
     Theme UIHost::MenuPanelStyle() const
     {
         auto style = PopupStyle();

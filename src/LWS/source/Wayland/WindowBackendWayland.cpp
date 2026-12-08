@@ -1694,10 +1694,14 @@ namespace LWS
     internal::WaylandFrameHit WindowBackendWayland::frameHit(Point position,
                                                              internal::WaylandSurfaceRole surfaceRole) const
     {
-        const bool clientDecorations = showsClientSideDecorations();
-        const bool detachedCaption = showsDetachedCaption();
+        const auto decoration = decorationMode();
+        const bool captionStyle = (std::to_underlying(fWindowStyles) & std::to_underlying(WindowStyle::Caption)) != 0;
+        const auto caption = internal::waylandCaptionMode(isChildWindow(), fPlatform.hasHostWindowFrame(), decoration,
+                                                          captionStyle);
+        const bool clientDecorations = !fFullScreen && caption == internal::WaylandCaptionMode::ClientSide;
+        const bool detachedCaption = !fFullScreen && caption == internal::WaylandCaptionMode::Detached;
         const bool onCaption = surfaceRole == internal::WaylandSurfaceRole::Caption;
-        if ((onCaption && !detachedCaption) || (!onCaption && !clientDecorations && !detachedCaption))
+        if (onCaption && !detachedCaption)
             return {};
 
         const Size surfaceSize = onCaption ? Size{fNativeState->captionWidth, internal::waylandCaptionHeight}
@@ -1708,9 +1712,11 @@ namespace LWS
         return internal::waylandFrameHit(position, surfaceSize,
                                          {
                                              .surface = surfaceRole,
+                                             .clientDecorations = clientDecorations,
                                              .detachedCaption = detachedCaption,
                                              .closeButton = closeButton,
-                                             .resizeEnabled = canResize(),
+                                             .resizeEnabled = canResize() &&
+                                                              decoration != internal::WaylandDecorationMode::ServerSide,
                                          });
     }
 
@@ -1759,11 +1765,11 @@ namespace LWS
         if (fNativeState == nullptr || fNativeState->subsurface == nullptr)
             return;
 
-        // Subsurfaces otherwise consume pointer events over client-side frame edges. Restrict only their input
-        // region so the parent can start a resize without shrinking or clipping the child visually.
+        // Any resizable parent with client-managed edges needs those edge hits to reach its toplevel surface,
+        // including border-only windows without a caption. Restrict only child input, never its visible area.
         const bool preserveParentResizeFrame = fParentBackend != nullptr && fParentBackend->canResize() &&
-                                               (fParentBackend->showsClientSideDecorations() ||
-                                                fParentBackend->showsDetachedCaption());
+                                               fParentBackend->decorationMode() !=
+                                                   internal::WaylandDecorationMode::ServerSide;
         const Size parentSize = fParentBackend != nullptr ? fParentBackend->fSize : Size{};
         const Rect inputRect = fVisible ? internal::waylandChildInputRect(fPosition, fSize, parentSize,
                                                                           preserveParentResizeFrame)

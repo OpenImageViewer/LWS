@@ -197,6 +197,9 @@ namespace LWS
         /// Publication precedes retired-capture destruction, which may itself reenter dispatch.
         /// Destruction notifications include pending registrations so newly attached resources can still clean up.
         [[nodiscard]] std::expected<EventConnection, Result> Listen(EventCallback callback);
+        /// Registers a listener before ordinary listeners. Use for framework input handling that must run before
+        /// client callbacks can consume an event. The returned connection controls the listener's lifetime.
+        [[nodiscard]] std::expected<EventConnection, Result> ListenBeforeUserCallbacks(EventCallback callback);
         /// Borrows pixels only for this call; the caller may reuse or release them when it returns.
         /// Wayland copies into reusable shared memory and coalesces pending frames while the compositor is busy.
         [[nodiscard]] Result PresentBitmap(const BitmapBuffer& bitmap);

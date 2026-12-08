@@ -2,6 +2,7 @@
 #include <LWSUI/Control.hpp>
 #include <LWSUI/Menu.hpp>
 #include <LWS/Window.hpp>
+#include <expected>
 namespace LWSUI
 {
     namespace internal
@@ -107,6 +108,11 @@ namespace LWSUI
         void ClearMainMenu();
         bool HasOpenMenu() const;
         void CloseMainMenu();
+        /// Closes this host's open menu when a mouse button is pressed on another window in the same context.
+        /// The input remains unhandled so the registered window continues its normal interaction. Retain the
+        /// returned connection for as long as dismissal should remain active.
+        [[nodiscard]] std::expected<LWS::EventConnection, LWS::Result> RegisterMenuDismissalSurface(
+            LWS::Window& surface);
         // Structural changes requested by control callbacks must be posted, including
         // Remove/Clear/SetRoot and replacing definitions of an attached SettingsView.
         // Post on a surviving ancestor, not the child being removed. The callback runs

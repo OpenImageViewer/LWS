@@ -106,6 +106,7 @@ namespace LWS::internal
         {
             auto* pointer = std::exchange(controller.fPointer, nullptr);
             lostPointerSurface = controller.clearPointerFocus();
+            controller.fCursorController.reset();
             if (auto* window = controller.fPlatform.findWindow(lostPointerSurface))
                 std::ignore = window->setPointerLocked(false);
             if (wl_pointer_get_version(pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
@@ -430,7 +431,8 @@ namespace LWS::internal
         {
             fCursorController.apply(shape, visible, fPointer, fPointerEnterSerial, fPlatform.compositor(),
                                     fPlatform.sharedMemory(),
-                                    std::max(1, static_cast<int32_t>(std::ceil(window.contentScale()))));
+                                    std::max(1, static_cast<int32_t>(std::ceil(window.contentScale()))),
+                                    fPlatform.cursorShapeManager());
         }
     }
 

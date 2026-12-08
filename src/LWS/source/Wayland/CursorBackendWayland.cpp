@@ -11,6 +11,7 @@
     #include <array>
     #include <charconv>
     #include <cstdlib>
+    #include <optional>
     #include <span>
     #include <string_view>
     #include <utility>
@@ -92,6 +93,31 @@ namespace
         return arrow;
     }
 
+    #ifdef LWS_HAS_CURSOR_SHAPE
+    std::optional<uint32_t> protocolCursorShape(LWS::CursorShape shape, uint32_t managerVersion)
+    {
+        using LWS::CursorShape;
+        using Shape = wp_cursor_shape_device_v1_shape;
+        switch (shape)
+        {
+            case CursorShape::Arrow: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+            case CursorShape::Hand: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+            case CursorShape::IBeam: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
+            case CursorShape::SizeNS: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+            case CursorShape::SizeEW: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+            case CursorShape::SizeNWSE: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
+            case CursorShape::SizeNESW: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
+            case CursorShape::SizeAll:
+                return managerVersion >= 2 ? Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_RESIZE
+                                           : Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE;
+            case CursorShape::No: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED;
+            case CursorShape::Wait: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_WAIT;
+            case CursorShape::AppStarting: return Shape::WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_PROGRESS;
+        }
+        return std::nullopt;
+    }
+    #endif
+
     wl_cursor* findCursor(wl_cursor_theme* theme, LWS::CursorShape shape)
     {
         if (theme != nullptr)
@@ -118,6 +144,10 @@ namespace LWS::internal
 
         ~NativeState()
         {
+    #ifdef LWS_HAS_CURSOR_SHAPE
+            if (shapeDevice != nullptr)
+                wp_cursor_shape_device_v1_destroy(shapeDevice);
+    #endif
             if (surface != nullptr)
                 wl_surface_destroy(surface);
     #ifdef LWS_HAS_WAYLAND_CURSOR
@@ -170,6 +200,10 @@ namespace LWS::internal
     #endif
 
         wl_surface* surface = nullptr;
+    #ifdef LWS_HAS_CURSOR_SHAPE
+        wp_cursor_shape_device_v1* shapeDevice = nullptr;
+        wl_pointer* shapePointer = nullptr;
+    #endif
     #ifdef LWS_HAS_WAYLAND_CURSOR
         wl_cursor_theme* theme = nullptr;
         wl_cursor_theme* fallbackTheme = nullptr;
@@ -184,7 +218,8 @@ namespace LWS::internal
     WaylandCursorController::~WaylandCursorController() = default;
 
     void WaylandCursorController::apply(CursorShape shape, bool visible, wl_pointer* pointer, uint32_t enterSerial,
-                                        wl_compositor* compositor, wl_shm* sharedMemory, int32_t scale)
+                                        wl_compositor* compositor, wl_shm* sharedMemory, int32_t scale,
+                                        wp_cursor_shape_manager_v1* cursorShapeManager)
     {
         if (pointer == nullptr || enterSerial == 0)
             return;
@@ -193,6 +228,30 @@ namespace LWS::internal
             wl_pointer_set_cursor(pointer, enterSerial, nullptr, 0, 0);
             return;
         }
+
+    #ifdef LWS_HAS_CURSOR_SHAPE
+        if (cursorShapeManager != nullptr)
+        {
+            if (fNativeState->shapePointer != pointer)
+            {
+                if (fNativeState->shapeDevice != nullptr)
+                    wp_cursor_shape_device_v1_destroy(std::exchange(fNativeState->shapeDevice, nullptr));
+                fNativeState->shapePointer = pointer;
+                fNativeState->shapeDevice = wp_cursor_shape_manager_v1_get_pointer(cursorShapeManager, pointer);
+            }
+            if (fNativeState->shapeDevice != nullptr)
+                if (const auto protocolShape = protocolCursorShape(
+                        shape, wl_proxy_get_version(reinterpret_cast<wl_proxy*>(cursorShapeManager)));
+                    protocolShape.has_value())
+                {
+                    // Let the compositor render standard shapes so resize cursors match its system theme.
+                    wp_cursor_shape_device_v1_set_shape(
+                        fNativeState->shapeDevice, enterSerial,
+                        static_cast<wp_cursor_shape_device_v1_shape>(*protocolShape));
+                    return;
+                }
+        }
+    #endif
 
     #ifdef LWS_HAS_WAYLAND_CURSOR
         if (compositor == nullptr || sharedMemory == nullptr)

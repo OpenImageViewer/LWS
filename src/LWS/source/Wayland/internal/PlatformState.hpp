@@ -22,12 +22,16 @@
     #include <relative-pointer-client-protocol.h>
     #include <fractional-scale-v1-client-protocol.h>
     #include <viewporter-client-protocol.h>
+    #ifdef LWS_HAS_CURSOR_SHAPE
+        #include <cursor-shape-v1-client-protocol.h>
+    #endif
 
 namespace LWS
 {
     class WindowBackendWayland;
 }
 struct xdg_toplevel_icon_manager_v1;
+struct wp_cursor_shape_manager_v1;
 
 namespace LWS::internal
 {
@@ -94,6 +98,7 @@ namespace LWS::internal
         [[nodiscard]] wp_viewporter* viewporter() const { return fViewporter; }
         [[nodiscard]] bool hasHostWindowFrame() const { return fHasHostWindowFrame; }
         [[nodiscard]] wl_pointer* pointer() const { return fSeatController.pointer(); }
+        [[nodiscard]] wp_cursor_shape_manager_v1* cursorShapeManager() const { return fCursorShapeManager; }
         [[nodiscard]] wl_seat* seat() const { return fSeatController.seat(); }
         [[nodiscard]] uint32_t pointerButtonSerial() const { return fSeatController.pointerButtonSerial(); }
         [[nodiscard]] bool supportsDragAndDrop() const { return fDataDeviceController.supported(); }
@@ -125,6 +130,7 @@ namespace LWS::internal
         zwp_pointer_constraints_v1* fPointerConstraints = nullptr;
         zwp_relative_pointer_manager_v1* fRelativePointerManager = nullptr;
         wp_fractional_scale_manager_v1* fFractionalScaleManager = nullptr;
+        wp_cursor_shape_manager_v1* fCursorShapeManager = nullptr;
         wp_viewporter* fViewporter = nullptr;
         int fWakeDescriptor = -1;
         // Registration identity prevents an old poll result from reaching a reused descriptor.

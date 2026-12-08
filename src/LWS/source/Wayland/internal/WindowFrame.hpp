@@ -43,6 +43,7 @@ namespace LWS::internal
     struct WaylandFrameConfig
     {
         WaylandSurfaceRole surface = WaylandSurfaceRole::Content;
+        bool clientDecorations = false;
         bool detachedCaption = false;
         bool closeButton = false;
         bool resizeEnabled = false;
@@ -101,8 +102,9 @@ namespace LWS::internal
 
         const int32_t left = std::clamp(waylandResizeBorderWidth - position.x, 0, width);
         const int32_t right = std::clamp(parentSize.x - waylandResizeBorderWidth - position.x, left, width);
-        const int32_t bottom = std::clamp(parentSize.y - waylandResizeBorderWidth - position.y, 0, height);
-        return {{left, 0}, {right, bottom}};
+        const int32_t top = std::clamp(waylandResizeBorderWidth - position.y, 0, height);
+        const int32_t bottom = std::clamp(parentSize.y - waylandResizeBorderWidth - position.y, top, height);
+        return {{left, top}, {right, bottom}};
     }
 
     [[nodiscard]] constexpr WaylandFrameHit waylandFrameHit(Point position, Size surfaceSize,
@@ -115,7 +117,8 @@ namespace LWS::internal
         }
 
         const bool caption = config.surface == WaylandSurfaceRole::Caption ||
-                             (!config.detachedCaption && position.y < waylandCaptionHeight);
+                             (config.clientDecorations && !config.detachedCaption &&
+                              position.y < waylandCaptionHeight);
         if (caption && config.closeButton && position.x >= std::max(surfaceSize.x - waylandCloseButtonWidth, 0))
             return {.action = WaylandFrameAction::Close};
 

@@ -1064,7 +1064,7 @@ namespace LWSUI
                     {
                         if (levels_.empty())
                             SetHot(int(hit));
-                        else if (CanReuseWindows())
+                        else
                             OpenTopMenu(hit, true);
                     }
                     if (bar->hot != int(hit))

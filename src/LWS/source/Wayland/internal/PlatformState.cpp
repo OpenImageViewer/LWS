@@ -291,6 +291,13 @@ namespace LWS::internal
             state.fViewporter = static_cast<wp_viewporter*>(
                 wl_registry_bind(registry, name, &wp_viewporter_interface, 1));
         }
+    #ifdef LWS_HAS_CURSOR_SHAPE
+        else if (std::strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0)
+        {
+            state.fCursorShapeManager = static_cast<wp_cursor_shape_manager_v1*>(
+                wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, std::min(version, 2U)));
+        }
+    #endif
         else if (std::strcmp(interface, wl_data_device_manager_interface.name) == 0)
         {
             state.fDataDeviceController.bindManager(registry, name, version);
@@ -501,6 +508,11 @@ namespace LWS::internal
         fSeatController.reset();
         fOutputManager.reset();
         fWindows.clear();
+    #ifdef LWS_HAS_CURSOR_SHAPE
+        if (fCursorShapeManager)
+            wp_cursor_shape_manager_v1_destroy(fCursorShapeManager);
+    #endif
+        fCursorShapeManager = nullptr;
     #ifdef LWS_HAS_TOPLEVEL_ICON
         if (fIconManager)
             xdg_toplevel_icon_manager_v1_destroy(fIconManager);

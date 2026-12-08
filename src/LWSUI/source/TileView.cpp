@@ -201,7 +201,8 @@ namespace LWSUI
         const auto columnsForWidth = [&](float width)
         { return static_cast<size_t>(std::max(1.f, std::floor(width / widthPitch))); };
 
-        singleRow_ = std::max(0.f, bounds.height - scrollBarThickness) < MinimumRowsForMultiRow * heightPitch;
+        // Vertical scrolling uses a side gutter, so it does not reduce the height available for rows.
+        singleRow_ = bounds.height < MinimumRowsForMultiRow * heightPitch;
         scrollBar_->SetOrientation(singleRow_ ? Orientation::Horizontal : Orientation::Vertical);
         bool showScrollBar = false;
         if (singleRow_)
