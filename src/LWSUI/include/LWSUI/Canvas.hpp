@@ -109,6 +109,10 @@ namespace LWSUI
         }
         // Existing RAII scopes form the clip chain; no heap-backed clip stack.
         const ClipScope* clip_ = nullptr;
+        static TextPosition NativeCaretPosition(std::string_view text, TextPosition position);
+        TextPosition HitText(std::string_view text, float x, float y, float width, const FontSpec& font, bool wrap);
+        void DrawRoundedStroke(float x, float y, float width, float height, float radius, float thickness,
+                               LLUtils::Color color);
         void PaintText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
                        const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered);
         struct Impl;

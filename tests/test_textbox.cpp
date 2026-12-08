@@ -108,6 +108,16 @@ TEST_CASE("Wrapped text geometry preserves UTF-8 lines and caret affinity", "[ui
     REQUIRE(canvas.TextLines("", 75, font).size() == 1);
 }
 
+TEST_CASE("Wrapped and single-line hit tests agree on a fitting UTF-8 line", "[ui][text][layout]")
+{
+    Canvas canvas;
+    const FontSpec font{16};
+    const std::string text = "a\xc3\xa9\xf0\x9f\x98\x80z";
+    const auto width = canvas.Measure(text, font);
+    for (float x : {-1.f, 0.f, width / 2, width, width + 1})
+        CHECK(canvas.HitTestText(text, x, font) == canvas.HitTestText(text, x, 0, width + 16, font).offset);
+}
+
 TEST_CASE("Multiline RTL caret and hit testing share the rendered origin", "[ui][text][layout]")
 {
     Canvas canvas;

@@ -293,18 +293,9 @@ namespace LWSUI
         impl_->target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + width, y + height), radius, radius),
                                             brush);
     }
-    void Canvas::StrokeRoundedRect(float x, float y, float width, float height, float radius, float thickness,
+    void Canvas::DrawRoundedStroke(float x, float y, float width, float height, float radius, float thickness,
                                    LLUtils::Color color)
     {
-        if (width <= 0 || height <= 0 || thickness <= 0)
-            return;
-        radius = std::clamp(radius, 0.f, std::min(width, height) / 2);
-        thickness = std::min(thickness, std::min(width, height));
-        x += thickness / 2;
-        y += thickness / 2;
-        width -= thickness;
-        height -= thickness;
-        radius = std::max(0.f, radius - thickness / 2);
         auto* brush = impl_->SolidBrush(color);
         impl_->target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + width, y + height), radius, radius),
                                             brush, thickness);
@@ -419,17 +410,7 @@ namespace LWSUI
         Check(layout->GetMetrics(&metrics));
         return {metrics.widthIncludingTrailingWhitespace, metrics.height};
     }
-    size_t Canvas::HitTestText(std::string_view text, float x, const FontSpec& font)
-    {
-        auto layout = impl_->Layout(text, 100000, font, false);
-        BOOL trailing = FALSE, inside = FALSE;
-        DWRITE_HIT_TEST_METRICS metrics{};
-        Check(layout->HitTestPoint(x, 0, &trailing, &inside, &metrics));
-        const auto wide = Wide(text);
-        const auto offset = std::min(size_t(metrics.textPosition) + (trailing ? metrics.length : 0), wide.size());
-        return size_t(
-            WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), int(offset), nullptr, 0, nullptr, nullptr));
-    }
+
     float Canvas::Caret(std::string_view text, size_t byteOffset, const FontSpec& font)
     {
         auto layout = impl_->Layout(text, 100000, font, false);
@@ -470,9 +451,9 @@ namespace LWSUI
         }
         return lines;
     }
-    TextPosition Canvas::HitTestText(std::string_view text, float x, float y, float width, const FontSpec& font)
+    TextPosition Canvas::HitText(std::string_view text, float x, float y, float width, const FontSpec& font, bool wrap)
     {
-        auto layout = impl_->Layout(text, width, font, true);
+        auto layout = impl_->Layout(text, width, font, wrap);
         BOOL trailing = FALSE, inside = FALSE;
         DWRITE_HIT_TEST_METRICS metrics{};
         Check(layout->HitTestPoint(x, y, &trailing, &inside, &metrics));
@@ -485,9 +466,7 @@ namespace LWSUI
     TextCaret Canvas::CaretBounds(std::string_view text, TextPosition position, float width, const FontSpec& font)
     {
         auto layout = impl_->Layout(text, width, font, true);
-        position.offset = std::min(position.offset, text.size());
-        const bool trailing = position.upstream && position.offset && text[position.offset - 1] != '\n';
-        const auto offset = trailing ? PreviousCharacter(text, position.offset) : position.offset;
+        const auto [offset, trailing] = NativeCaretPosition(text, position);
         const auto utf16Offset = Utf16Length(text.substr(0, offset));
         TextCaret result;
         DWRITE_HIT_TEST_METRICS metrics{};
@@ -495,10 +474,7 @@ namespace LWSUI
         result.height = metrics.height;
         return result;
     }
-    float Canvas::TextHeight(std::string_view text, float width, const FontSpec& font, bool wrap)
-    {
-        return MeasureText(text, width, font, wrap).height;
-    }
+
     void Canvas::Clip(float x, float y, float width, float height)
     {
         impl_->target->PushAxisAlignedClip(D2D1::RectF(x, y, x + std::max(0.f, width), y + std::max(0.f, height)),

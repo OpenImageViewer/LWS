@@ -141,18 +141,9 @@ namespace LWSUI
         cairo_fill(c);
         cairo_restore(c);
     }
-    void Canvas::StrokeRoundedRect(float x, float y, float width, float height, float radius, float thickness,
+    void Canvas::DrawRoundedStroke(float x, float y, float width, float height, float radius, float thickness,
                                    LLUtils::Color color)
     {
-        if (width <= 0 || height <= 0 || thickness <= 0)
-            return;
-        radius = std::clamp(radius, 0.f, std::min(width, height) / 2);
-        thickness = std::min(thickness, std::min(width, height));
-        x += thickness / 2;
-        y += thickness / 2;
-        width -= thickness;
-        height -= thickness;
-        radius = std::max(0.f, radius - thickness / 2);
         auto* c = impl_->context;
         cairo_save(c);
         cairo_set_source_rgba(c, color.R() / 255., color.G() / 255., color.B() / 255., color.A() / 255.);
@@ -270,17 +261,7 @@ namespace LWSUI
         pango_layout_get_pixel_size(layout, &measuredWidth, &height);
         return {float(measuredWidth), float(height)};
     }
-    size_t Canvas::HitTestText(std::string_view text, float x, const FontSpec& font)
-    {
-        auto* layout = impl_->Layout(text, 100000, font, false);
-        int index = 0, trailing = 0;
-        pango_layout_xy_to_index(layout, int(std::clamp(double(x) * PANGO_SCALE, double(INT_MIN), double(INT_MAX))), 0,
-                                 &index, &trailing);
-        size_t offset = std::min(size_t(std::max(0, index)), text.size());
-        while (trailing-- > 0 && offset < text.size())
-            offset = NextCharacter(text, offset);
-        return offset;
-    }
+
     float Canvas::Caret(std::string_view text, size_t byteOffset, const FontSpec& font)
     {
         auto* layout = impl_->Layout(text, 100000, font, false);
@@ -309,9 +290,9 @@ namespace LWSUI
         pango_layout_iter_free(iterator);
         return lines;
     }
-    TextPosition Canvas::HitTestText(std::string_view text, float x, float y, float width, const FontSpec& font)
+    TextPosition Canvas::HitText(std::string_view text, float x, float y, float width, const FontSpec& font, bool wrap)
     {
-        auto* layout = impl_->Layout(text, std::max(1.f, width), font, true);
+        auto* layout = impl_->Layout(text, std::max(1.f, width), font, wrap);
         const auto unit = [](float value)
         { return int(std::clamp(double(value) * PANGO_SCALE, double(INT_MIN), double(INT_MAX))); };
         int index = 0, trailing = 0;
@@ -325,9 +306,7 @@ namespace LWSUI
     TextCaret Canvas::CaretBounds(std::string_view text, TextPosition position, float width, const FontSpec& font)
     {
         auto* layout = impl_->Layout(text, std::max(1.f, width), font, true);
-        position.offset = std::min(position.offset, text.size());
-        const bool trailing = position.upstream && position.offset && text[position.offset - 1] != '\n';
-        const auto offset = trailing ? PreviousCharacter(text, position.offset) : position.offset;
+        const auto [offset, trailing] = NativeCaretPosition(text, position);
         int line = 0, x = 0;
         pango_layout_index_to_line_x(layout, int(offset), trailing, &line, &x);
         auto* iterator = pango_layout_get_iter(layout);
@@ -340,10 +319,7 @@ namespace LWSUI
         pango_layout_iter_free(iterator);
         return caret;
     }
-    float Canvas::TextHeight(std::string_view text, float width, const FontSpec& font, bool wrap)
-    {
-        return MeasureText(text, width, font, wrap).height;
-    }
+
     void Canvas::Clip(float x, float y, float width, float height)
     {
         cairo_save(impl_->context);
