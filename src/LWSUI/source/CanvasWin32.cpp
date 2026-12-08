@@ -1,4 +1,5 @@
 #include <LWSUI/Canvas.hpp>
+#include "CanvasLayoutKey.hpp"
 #include <LWSUI/TextEditing.hpp>
 #include <LWS/Bitmap.hpp>
 #include <LWS/Win32/WindowExtensions.hpp>
@@ -41,37 +42,11 @@ namespace LWSUI
     }
     struct Canvas::Impl
     {
-        struct LayoutKey
-        {
-            std::string text;
-            float width;
-            FontSpec font;
-            bool wrap;
-        };
-        struct LayoutKeyView
-        {
-            std::string_view text;
-            float width;
-            FontSpec font;
-            bool wrap;
-        };
         struct FormatKey
         {
             FontSpec font;
             bool wrap;
             auto operator<=>(const FormatKey&) const = default;
-        };
-        struct LayoutKeyLess
-        {
-            using is_transparent = void;
-            template <class Left, class Right>
-            bool operator()(const Left& left, const Right& right) const
-            {
-                const auto leftText = std::string_view(left.text), rightText = std::string_view(right.text);
-                if (leftText != rightText)
-                    return leftText < rightText;
-                return std::tie(left.width, left.font, left.wrap) < std::tie(right.width, right.font, right.wrap);
-            }
         };
         int width = 0, height = 0;
         ComPtr<ID2D1Factory> factory;
@@ -84,7 +59,7 @@ namespace LWSUI
         bool windowTargetUnavailable = false;
         ComPtr<IWICBitmapLock> lock;
         bool com = false;
-        using Layouts = std::map<LayoutKey, ComPtr<IDWriteTextLayout>, LayoutKeyLess>;
+        using Layouts = std::map<internal::LayoutKey, ComPtr<IDWriteTextLayout>, internal::LayoutKeyLess>;
         using TextFormats = std::map<FormatKey, ComPtr<IDWriteTextFormat>>;
         Layouts layouts;
         // Keep layout memory bounded while evicting one old entry at a time; clearing all layouts caused periodic
@@ -156,11 +131,10 @@ namespace LWSUI
             if (com)
                 CoUninitialize();
         }
-        ComPtr<IDWriteTextLayout> Layout(std::string_view text, float width, float height, const FontSpec& font,
-                                         bool wrap)
+        ComPtr<IDWriteTextLayout> Layout(std::string_view text, float width, const FontSpec& font, bool wrap)
         {
             const auto layoutWidth = wrap ? width : 100000.f;
-            const LayoutKeyView key{text, layoutWidth, font, wrap};
+            const internal::LayoutKeyView key{text, layoutWidth, font, wrap};
             if (auto found = layouts.find(key); found != layouts.end())
                 return found->second;
             constexpr size_t maxCachedLayouts = 512;
@@ -170,13 +144,13 @@ namespace LWSUI
                 layoutOrder.pop_front();
             }
             width = layoutWidth;
-            height = 100000;
             const auto format = TextFormat(font, wrap);
             auto wide = Wide(text);
             ComPtr<IDWriteTextLayout> layout;
             Check(fonts->CreateTextLayout(wide.data(), UINT32(wide.size()), format.Get(), std::max(1.f, width),
-                                          std::max(1.f, height), &layout));
-            auto [entry, inserted] = layouts.emplace(LayoutKey{std::string(text), layoutWidth, font, wrap}, layout);
+                                          100000.f, &layout));
+            auto [entry, inserted] = layouts.emplace(internal::LayoutKey{std::string(text), layoutWidth, font, wrap},
+                                                     layout);
             if (inserted)
                 layoutOrder.push_back(entry);
             return layout;
@@ -335,24 +309,13 @@ namespace LWSUI
         impl_->target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + width, y + height), radius, radius),
                                             brush, thickness);
     }
-    void Canvas::Text(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                      const FontSpec& font, bool wrap, std::span<const TextSpan> spans)
-    {
-        PaintText(text, x, y, width, height, color, font, wrap, spans, false);
-    }
-    void Canvas::CenteredText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                              const FontSpec& font, std::span<const TextSpan> spans)
-    {
-        PaintText(text, x, y, width, height, color, font, false, spans, true);
-    }
     void Canvas::PaintText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
                            const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered)
     {
         if (text.empty() || width <= 0 || height <= 0)
             return;
         ClipScope clip(*this, x, y, width, height);
-        auto* brush = impl_->SolidBrush(color);
-        auto layout = impl_->Layout(text, width, height, font, wrap);
+        auto layout = impl_->Layout(text, width, font, wrap);
         if (centered)
         {
             DWRITE_OVERHANG_METRICS ink{};
@@ -449,20 +412,16 @@ namespace LWSUI
         }
         c.target->DrawBitmap(found->second.bitmap.Get(), D2D1::RectF(x, y, x + width, y + height));
     }
-    float Canvas::Measure(std::string_view text, const FontSpec& font)
-    {
-        return MeasureText(text, 100000, font, false).width;
-    }
     Size Canvas::MeasureText(std::string_view text, float width, const FontSpec& font, bool wrap)
     {
-        auto layout = impl_->Layout(text, width, 100000, font, wrap);
+        auto layout = impl_->Layout(text, width, font, wrap);
         DWRITE_TEXT_METRICS metrics{};
         Check(layout->GetMetrics(&metrics));
         return {metrics.widthIncludingTrailingWhitespace, metrics.height};
     }
     size_t Canvas::HitTestText(std::string_view text, float x, const FontSpec& font)
     {
-        auto layout = impl_->Layout(text, 100000, 100000, font, false);
+        auto layout = impl_->Layout(text, 100000, font, false);
         BOOL trailing = FALSE, inside = FALSE;
         DWRITE_HIT_TEST_METRICS metrics{};
         Check(layout->HitTestPoint(x, 0, &trailing, &inside, &metrics));
@@ -473,7 +432,7 @@ namespace LWSUI
     }
     float Canvas::Caret(std::string_view text, size_t byteOffset, const FontSpec& font)
     {
-        auto layout = impl_->Layout(text, 100000, 100000, font, false);
+        auto layout = impl_->Layout(text, 100000, font, false);
         const auto position = Utf16Length(text.substr(0, byteOffset));
         float x = 0, y = 0;
         DWRITE_HIT_TEST_METRICS metrics{};
@@ -482,7 +441,7 @@ namespace LWSUI
     }
     std::vector<TextLine> Canvas::TextLines(std::string_view text, float width, const FontSpec& font)
     {
-        auto layout = impl_->Layout(text, width, 100000, font, true);
+        auto layout = impl_->Layout(text, width, font, true);
         UINT32 count = 0;
         layout->GetLineMetrics(nullptr, 0, &count);
         std::vector<DWRITE_LINE_METRICS> metrics(count);
@@ -513,7 +472,7 @@ namespace LWSUI
     }
     TextPosition Canvas::HitTestText(std::string_view text, float x, float y, float width, const FontSpec& font)
     {
-        auto layout = impl_->Layout(text, width, 100000, font, true);
+        auto layout = impl_->Layout(text, width, font, true);
         BOOL trailing = FALSE, inside = FALSE;
         DWRITE_HIT_TEST_METRICS metrics{};
         Check(layout->HitTestPoint(x, y, &trailing, &inside, &metrics));
@@ -525,7 +484,7 @@ namespace LWSUI
     }
     TextCaret Canvas::CaretBounds(std::string_view text, TextPosition position, float width, const FontSpec& font)
     {
-        auto layout = impl_->Layout(text, width, 100000, font, true);
+        auto layout = impl_->Layout(text, width, font, true);
         position.offset = std::min(position.offset, text.size());
         const bool trailing = position.upstream && position.offset && text[position.offset - 1] != '\n';
         const auto offset = trailing ? PreviousCharacter(text, position.offset) : position.offset;

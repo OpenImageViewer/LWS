@@ -271,7 +271,7 @@ option(LWS_BUILD_UI "Build the reusable LWSUI library" ${LWS_UI_SUPPORTED})
 option(LWSUI_BUILD_DEMO "Build the controls-only demo" ${PROJECT_IS_TOP_LEVEL})
 if(LWS_BUILD_UI)
     add_library(LWSUI STATIC
-        src/LWSUI/source/Control.cpp src/LWSUI/source/UIHost.cpp
+        src/LWSUI/source/Canvas.cpp src/LWSUI/source/Control.cpp src/LWSUI/source/UIHost.cpp
         src/LWSUI/source/GridModel.cpp src/LWSUI/source/GridView.cpp src/LWSUI/source/GridEditors.cpp
         src/LWSUI/source/GridViewRender.cpp src/LWSUI/source/GridViewInput.cpp
         src/LWSUI/source/Primitives.cpp src/LWSUI/source/TextBox.cpp src/LWSUI/source/Slider.cpp src/LWSUI/source/Containers.cpp src/LWSUI/source/Layout.cpp

@@ -1,4 +1,5 @@
 #include <LWSUI/Canvas.hpp>
+#include "CanvasLayoutKey.hpp"
 #include <LWSUI/TextEditing.hpp>
 #include <LWS/Bitmap.hpp>
 #include <algorithm>
@@ -46,7 +47,7 @@ namespace LWSUI
         cairo_surface_t* surface = nullptr;
         cairo_t* context = nullptr;
         using LayoutPtr = std::unique_ptr<PangoLayout, decltype(&g_object_unref)>;
-        std::map<std::tuple<std::string, float, FontSpec, bool>, LayoutPtr> layouts;
+        std::map<internal::LayoutKey, LayoutPtr, internal::LayoutKeyLess> layouts;
         ~Impl()
         {
             layouts.clear();
@@ -58,7 +59,7 @@ namespace LWSUI
         // Callers finish using the borrowed layout before the next cache lookup can evict it.
         PangoLayout* Layout(std::string_view text, float width, const FontSpec& font, bool wrap)
         {
-            auto key = std::make_tuple(std::string(text), wrap ? width : 100000.f, font, wrap);
+            const internal::LayoutKeyView key{text, wrap ? width : 100000.f, font, wrap};
             if (auto found = layouts.find(key); found != layouts.end())
                 return found->second.get();
             // Bound memory with simple eviction. An LRU needs extra ownership and
@@ -79,7 +80,8 @@ namespace LWSUI
                 pango_layout_set_width(layout, int(width * PANGO_SCALE));
                 pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
             }
-            auto entry = layouts.emplace(std::move(key), LayoutPtr(layout, &g_object_unref));
+            auto entry = layouts.emplace(internal::LayoutKey{std::string(text), key.width, font, wrap},
+                                         LayoutPtr(layout, &g_object_unref));
             return entry.first->second.get();
         }
     };
@@ -159,16 +161,6 @@ namespace LWSUI
         cairo_stroke(c);
         cairo_restore(c);
     }
-    void Canvas::Text(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                      const FontSpec& font, bool wrap, std::span<const TextSpan> spans)
-    {
-        PaintText(text, x, y, width, height, color, font, wrap, spans, false);
-    }
-    void Canvas::CenteredText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                              const FontSpec& font, std::span<const TextSpan> spans)
-    {
-        PaintText(text, x, y, width, height, color, font, false, spans, true);
-    }
     void Canvas::PaintText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
                            const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered)
     {
@@ -246,16 +238,12 @@ namespace LWSUI
         cairo_stroke(c);
         cairo_restore(c);
     }
-    void Canvas::Image(const LWS::BitmapBuffer& source, float x, float y, float width, float height)
+    static void DrawImage(cairo_t* c, const LWS::BitmapBuffer& image, float x, float y, float width, float height)
     {
-        if (width <= 0 || height <= 0)
-            return;
-        LWS::Bitmap normalized(source);
-        const auto image = normalized.GetBuffer();
         auto* surface = cairo_image_surface_create_for_data(
             reinterpret_cast<unsigned char*>(const_cast<std::byte*>(image.pixels.data())), CAIRO_FORMAT_ARGB32,
             int(image.width), int(image.height), int(image.rowPitch));
-        auto* c = impl_->context;
+
         cairo_save(c);
         cairo_translate(c, x, y);
         cairo_scale(c, width / image.width, height / image.height);
@@ -265,14 +253,15 @@ namespace LWSUI
         cairo_restore(c);
         cairo_surface_destroy(surface);
     }
+    void Canvas::Image(const LWS::BitmapBuffer& source, float x, float y, float width, float height)
+    {
+        if (width > 0 && height > 0)
+            DrawImage(impl_->context, LWS::Bitmap(source).GetBuffer(), x, y, width, height);
+    }
     void Canvas::Image(const LWS::BitmapSharedPtr& source, float x, float y, float width, float height)
     {
-        if (source)
-            Image(source->GetBuffer(), x, y, width, height);
-    }
-    float Canvas::Measure(std::string_view text, const FontSpec& font)
-    {
-        return MeasureText(text, 100000, font, false).width;
+        if (source && width > 0 && height > 0)
+            DrawImage(impl_->context, source->GetBuffer(), x, y, width, height);
     }
     Size Canvas::MeasureText(std::string_view text, float width, const FontSpec& font, bool wrap)
     {
