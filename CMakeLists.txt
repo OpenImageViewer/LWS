@@ -5,9 +5,24 @@ option(LWS_BUILD_EXAMPLES "Build LWS example executable" ${PROJECT_IS_TOP_LEVEL}
 option(LWS_BUILD_TESTS "Build LWS tests" ${PROJECT_IS_TOP_LEVEL})
 option(LWS_BUILD_SHARED "Build LWSLib as a shared library" OFF)
 
-if(NOT TARGET LLUtils::LLUtils)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/LLUtils")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CMakeSupport/cmake/DependencyResolver.cmake")
+set(_llutils_source_default "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/LLUtils/CMakeLists.txt")
+  set(_llutils_source_default "${CMAKE_CURRENT_SOURCE_DIR}/external/LLUtils")
 endif()
+cmakesupport_resolve_dependency(
+  NAME LLUtils
+  TARGETS LLUtils::LLUtils
+  SOURCE_DIR_OPTION LWS_LLUTILS_SOURCE_DIR
+  SOURCE_DIR_DEFAULT "${_llutils_source_default}"
+  BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/dependencies/LLUtils"
+  PACKAGE LLUtils
+  FETCHCONTENT_NAME LLUtils
+  CACHE_OPTIONS LLUTILS_BUILD_TESTS:BOOL=OFF
+  FETCHCONTENT_ARGS
+    GIT_REPOSITORY https://github.com/TheNicker/LLUtils.git
+    GIT_TAG dc3b9ecd7e75e17c8d3ea660796a7695916920c3
+)
 
 # ---------------------------------------------------------------------------
 # Platform detection

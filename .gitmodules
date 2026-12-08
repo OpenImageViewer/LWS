@@ -1,3 +1,6 @@
 [submodule "external/LLUtils"]
 	path = external/LLUtils
 	url = https://github.com/TheNicker/LLUtils.git
+[submodule "cmake/CMakeSupport"]
+	path = cmake/CMakeSupport
+	url = https://github.com/OpenImageViewer/CMakeSupport.git

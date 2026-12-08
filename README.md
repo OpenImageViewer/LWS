@@ -1,5 +1,14 @@
 # LWS
 
+Initialize nested dependencies, including CMakeSupport and LLUtils, before configuring:
+
+```sh
+git submodule update --init --recursive
+```
+
+LWS uses the shared CMakeSupport dependency resolver to reuse a parent-provided LLUtils,
+use the `external/LLUtils` checkout, or fetch its pinned revision when needed.
+
 LWS is a compact C++26 windowing layer with explicit platform ownership. It provides portable window lifecycle,
 input, events, immutable cursors and icons, timers, clipboard, drag-and-drop, and bitmap presentation while keeping
 native backends private.
