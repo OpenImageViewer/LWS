@@ -26,55 +26,50 @@ namespace LWS
         return clipboard.SetClipboardData(owner, CF_UNICODETEXT, reinterpret_cast<const std::byte*>(wide.c_str()),
                                           (wide.size() + 1) * sizeof(wchar_t));
     }
+    static ClipboardResult ReadClipboardText(HWND owner, std::string& text)
+    {
+        internal::ClipboardSession session(owner);
+        if (!session)
+            return ClipboardResult::AccessDenied;
+        const auto data = GetClipboardData(CF_UNICODETEXT);
+        if (!data)
+            return ClipboardResult::UnknownError;
+        auto lock = internal::GlobalMemory::LockBorrowed(data);
+        if (!lock)
+            return ClipboardResult::UnknownError;
+        const auto* wide = static_cast<const wchar_t*>(lock.data());
+        const size_t capacity = GlobalSize(data) / sizeof(wchar_t);
+        const size_t length = wcsnlen(wide, capacity);
+        if (length == capacity || length > INT_MAX)
+            return ClipboardResult::UnknownError;
+        if (length == 0)
+            return ClipboardResult::Success;
+        const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, int(length), nullptr, 0, nullptr,
+                                             nullptr);
+        if (!size)
+            return ClipboardResult::UnknownError;
+        text.resize(size);
+        if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, int(length), text.data(), size, nullptr,
+                                nullptr) != size)
+        {
+            text.clear();
+            return ClipboardResult::UnknownError;
+        }
+        return ClipboardResult::Success;
+    }
+
     void RequestClipboardText(Window& owner, ClipboardTextCallback callback)
     {
         if (!callback)
             return;
-        auto& context = owner.GetPlatformContext();
         const internal::ClipboardDelivery deliver(owner);
+        const auto handle = Win32::GetHwnd(owner);
+        if (!handle)
+            return deliver(callback, ClipboardResult::UnknownError, {});
         std::string text;
-        auto result = ClipboardResult::UnknownError;
-        {
-            const auto handle = Win32::GetHwnd(owner);
-            if (!handle)
-            {
-                deliver(callback, ClipboardResult::UnknownError, {});
-                return;
-            }
-            internal::ClipboardSession session(*handle);
-            if (!session)
-                result = ClipboardResult::AccessDenied;
-            else
-            {
-                HANDLE data = GetClipboardData(CF_UNICODETEXT);
-                if (data)
-                {
-                    auto lock = internal::GlobalMemory::LockBorrowed(data);
-                    auto* wide = static_cast<const wchar_t*>(lock.data());
-                    if (wide)
-                    {
-                        const size_t capacity = GlobalSize(data) / sizeof(wchar_t);
-                        size_t length = 0;
-                        while (length < capacity && wide[length])
-                            ++length;
-                        if (length < capacity && length <= INT_MAX)
-                        {
-                            int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, int(length), nullptr, 0,
-                                                           nullptr, nullptr);
-                            if (size || !length)
-                            {
-                                text.resize(size);
-                                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, int(length), text.data(), size,
-                                                    nullptr, nullptr);
-                                result = ClipboardResult::Success;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        const auto result = ReadClipboardText(*handle, text);
         // Delayed clipboard rendering may synchronously destroy the requesting window.
-        if (owner.IsCreated() && context.IsUsable())
+        if (owner.IsCreated() && owner.GetPlatformContext().IsUsable())
             deliver(callback, result, std::move(text));
     }
 }  // namespace LWS
