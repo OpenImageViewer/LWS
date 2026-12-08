@@ -1,7 +1,7 @@
 #include "FileDragSource.hpp"
 
 #include "DragAndDropTarget.hpp"
-#include "../../internal/BitmapValidation.hpp"
+#include "../../internal/DragPreview.hpp"
 
 #include <Windows.h>
 #include <ShlObj.h>
@@ -55,15 +55,10 @@ namespace LWS::internal
     }
 
     Result beginFileDrag(HWND nativeWindow, DragAndDropTarget* registeredTarget, const std::filesystem::path& path,
-                         const BitmapBuffer* preview, Point hotspot)
+                         const internal::DragPreview* preview)
     {
         if (!nativeWindow || path.empty()) return Result::InvalidArgument;
-        std::optional<BitmapLayout> layout;
-        if (preview)
-            layout = validateBitmapBuffer(*preview);
-        if (preview && (!layout || preview->width > static_cast<uint32_t>(LONG_MAX) || preview->height > static_cast<uint32_t>(LONG_MAX) ||
-            hotspot.x < 0 || hotspot.y < 0 || static_cast<uint32_t>(hotspot.x) >= preview->width ||
-            static_cast<uint32_t>(hotspot.y) >= preview->height))
+        if (preview && (preview->bitmap.width > LONG_MAX || preview->bitmap.height > LONG_MAX))
             return Result::InvalidArgument;
 
         OleScope ole;
@@ -112,8 +107,8 @@ namespace LWS::internal
 
         BITMAPINFO info{};
         info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        info.bmiHeader.biWidth = static_cast<LONG>(preview->width);
-        info.bmiHeader.biHeight = -static_cast<LONG>(preview->height);
+        info.bmiHeader.biWidth = static_cast<LONG>(preview->bitmap.width);
+        info.bmiHeader.biHeight = -static_cast<LONG>(preview->bitmap.height);
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
@@ -121,21 +116,23 @@ namespace LWS::internal
         HBITMAP dib = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &dibPixels, nullptr, 0);
         if (!dib || !dibPixels) { if (dib) DeleteObject(dib); return Result::Failure; }
         struct BitmapCleanup { HBITMAP value; ~BitmapCleanup() { DeleteObject(value); } } bitmapCleanup{dib};
-        const auto* pixels = reinterpret_cast<const uint8_t*>(preview->pixels.data());
+        const auto* pixels = reinterpret_cast<const uint8_t*>(preview->bitmap.pixels.data());
         auto* destination = static_cast<uint8_t*>(dibPixels);
-        for (uint32_t y = 0; y < preview->height; ++y)
+        for (uint32_t y = 0; y < preview->bitmap.height; ++y)
         {
-            const uint32_t sourceY = preview->rowOrder == BitmapRowOrder::TopDown ? y : preview->height - y - 1;
-            const auto* source = pixels + static_cast<size_t>(sourceY) * layout->rowPitch;
-            auto* row = destination + static_cast<size_t>(y) * preview->width * 4;
-            for (uint32_t x = 0; x < preview->width; ++x)
+            const uint32_t sourceY = preview->bitmap.rowOrder == BitmapRowOrder::TopDown
+                                         ? y
+                                         : preview->bitmap.height - y - 1;
+            const auto* source = pixels + static_cast<size_t>(sourceY) * preview->layout.rowPitch;
+            auto* row = destination + static_cast<size_t>(y) * preview->bitmap.width * 4;
+            for (uint32_t x = 0; x < preview->bitmap.width; ++x)
             {
-                const size_t offset = static_cast<size_t>(x) * layout->bytesPerPixel;
-                const uint8_t alpha = layout->bytesPerPixel == 3 ? 255 : source[offset + 3];
+                const size_t offset = static_cast<size_t>(x) * preview->layout.bytesPerPixel;
+                const uint8_t alpha = preview->layout.bytesPerPixel == 3 ? 255 : source[offset + 3];
                 for (size_t channel = 0; channel < 3; ++channel)
                 {
                     uint8_t value = std::to_integer<uint8_t>(static_cast<std::byte>(source[offset + channel]));
-                    if (preview->format == BitmapPixelFormat::Bgra8Premultiplied && alpha)
+                    if (preview->bitmap.format == BitmapPixelFormat::Bgra8Premultiplied && alpha)
                         value = static_cast<uint8_t>(std::min(255U, (value * 255U + alpha / 2U) / alpha));
                     row[x * 4 + channel] = alpha ? value : 0;
                 }
@@ -147,8 +144,8 @@ namespace LWS::internal
         if (FAILED(CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER,
                                     IID_PPV_ARGS(sourceHelper.GetAddressOf())))) return Result::Failure;
         SHDRAGIMAGE image{};
-        image.sizeDragImage = {static_cast<LONG>(preview->width), static_cast<LONG>(preview->height)};
-        image.ptOffset = {hotspot.x, hotspot.y};
+        image.sizeDragImage = {static_cast<LONG>(preview->bitmap.width), static_cast<LONG>(preview->bitmap.height)};
+        image.ptOffset = {preview->hotspot.x, preview->hotspot.y};
         image.hbmpDragImage = dib;
         image.crColorKey = CLR_NONE;
         if (FAILED(sourceHelper->InitializeFromBitmap(&image, data.Get()))) return Result::Failure;

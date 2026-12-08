@@ -9,7 +9,8 @@
 
 namespace LWS::internal
 {
+    struct DragPreview;
     class DragAndDropTarget;
     [[nodiscard]] Result beginFileDrag(HWND window, DragAndDropTarget* target, const std::filesystem::path& path,
-                                       const BitmapBuffer* preview, Point hotspot);
+                                       const internal::DragPreview* preview);
 }

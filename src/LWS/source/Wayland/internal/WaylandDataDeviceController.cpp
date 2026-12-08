@@ -7,7 +7,8 @@
     #include "PipeReceive.hpp"
     #include "MappedShmBuffer.hpp"
 
-    #include <LWS/source/internal/BitmapValidation.hpp>
+    #include <LWS/source/internal/DragPreview.hpp>
+    #include <LWS/source/internal/BitmapPixels.hpp>
     #include <LWS/source/Wayland/internal/WindowBackendWayland.hpp>
 
     #include <algorithm>
@@ -84,9 +85,8 @@ namespace LWS::internal
     }
     WaylandDataDeviceController::~WaylandDataDeviceController() = default;
 
-    Result WaylandDataDeviceController::beginFileDrag(WindowBackendWayland& window,
-                                                       const std::filesystem::path& path,
-                                                       const BitmapBuffer* preview, Point hotspot)
+    Result WaylandDataDeviceController::beginFileDrag(WindowBackendWayland& window, const std::filesystem::path& path,
+                                                      const internal::DragPreview* preview)
     {
         if (!fDataDevice || !fDataDeviceManager || !fPlatform.pointerButtonSerial() || !window.fClientPointerButtons)
             return Result::InvalidState;
@@ -103,37 +103,14 @@ namespace LWS::internal
 
         if (preview)
         {
-            const auto layout = validateBitmapBuffer(*preview);
-            if (!layout || preview->width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
-                preview->height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) || hotspot.x < 0 ||
-                hotspot.y < 0 || static_cast<uint32_t>(hotspot.x) >= preview->width ||
-                static_cast<uint32_t>(hotspot.y) >= preview->height)
+            const auto& bitmap = preview->bitmap;
+            if (bitmap.width > INT32_MAX || bitmap.height > INT32_MAX)
                 return Result::InvalidArgument;
             drag->iconSurface = wl_compositor_create_surface(fPlatform.compositor());
             drag->iconBuffer = std::make_unique<MappedShmBuffer>();
-            if (!drag->iconSurface || !drag->iconBuffer->create(fPlatform.sharedMemory(), preview->width, preview->height))
+            if (!drag->iconSurface || !drag->iconBuffer->create(fPlatform.sharedMemory(), bitmap.width, bitmap.height))
                 return Result::Failure;
-            auto* destination = static_cast<uint8_t*>(drag->iconBuffer->mapping);
-            const auto* source = reinterpret_cast<const uint8_t*>(preview->pixels.data());
-            for (uint32_t y = 0; y < preview->height; ++y)
-            {
-                const uint32_t sourceY = preview->rowOrder == BitmapRowOrder::TopDown ? y : preview->height - y - 1;
-                const auto* sourceRow = source + static_cast<size_t>(sourceY) * layout->rowPitch;
-                auto* destinationRow = destination + static_cast<size_t>(y) * preview->width * 4;
-                for (uint32_t x = 0; x < preview->width; ++x)
-                {
-                    const auto offset = static_cast<size_t>(x) * layout->bytesPerPixel;
-                    const uint8_t alpha = layout->bytesPerPixel == 3 ? 255 : sourceRow[offset + 3];
-                    for (size_t channel = 0; channel < 3; ++channel)
-                    {
-                        uint8_t value = sourceRow[offset + channel];
-                        if (preview->format != BitmapPixelFormat::Bgra8Premultiplied)
-                            value = static_cast<uint8_t>((static_cast<unsigned>(value) * alpha + 127) / 255);
-                        destinationRow[x * 4 + channel] = value;
-                    }
-                    destinationRow[x * 4 + 3] = alpha;
-                }
-            }
+            copyBitmapPixels(bitmap, preview->layout, static_cast<std::byte*>(drag->iconBuffer->mapping));
             static constexpr wl_buffer_listener bufferListener{.release = FileDragSource::released};
             wl_buffer_add_listener(drag->iconBuffer->buffer, &bufferListener, drag.get());
             drag->hasIcon = true;
@@ -158,9 +135,9 @@ namespace LWS::internal
             auto* iconSurface = fFileDragSource->iconSurface;
             const bool supportsOffset = wl_surface_get_version(iconSurface) >= WL_SURFACE_OFFSET_SINCE_VERSION;
             if (supportsOffset)
-                wl_surface_offset(iconSurface, -hotspot.x, -hotspot.y);
+                wl_surface_offset(iconSurface, -preview->hotspot.x, -preview->hotspot.y);
             wl_surface_attach(iconSurface, fFileDragSource->iconBuffer->buffer,
-                              supportsOffset ? 0 : -hotspot.x, supportsOffset ? 0 : -hotspot.y);
+                              supportsOffset ? 0 : -preview->hotspot.x, supportsOffset ? 0 : -preview->hotspot.y);
             wl_surface_commit(iconSurface);
         }
         wl_display_flush(fPlatform.display());

@@ -1271,11 +1271,11 @@ namespace LWS
         return Result::Success;
     }
 
-    Result WindowBackendWayland::beginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview, Point hotspot)
+    Result WindowBackendWayland::beginFileDrag(const std::filesystem::path& path, const internal::DragPreview* preview)
     {
         if (fNativeState == nullptr)
             return Result::NotCreated;
-        return fPlatform.dataDevice().beginFileDrag(*this, path, preview, hotspot);
+        return fPlatform.dataDevice().beginFileDrag(*this, path, preview);
     }
 
     Result WindowBackendWayland::presentBitmap(const BitmapBuffer& bitmap)

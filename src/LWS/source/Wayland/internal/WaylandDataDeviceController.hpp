@@ -24,6 +24,7 @@ namespace LWS
 
 namespace LWS::internal
 {
+    struct DragPreview;
     class WaylandPlatformState;
 
     class WaylandDataDeviceController
@@ -39,7 +40,7 @@ namespace LWS::internal
         [[nodiscard]] WaylandTextClipboard& clipboard() { return fClipboard; }
         [[nodiscard]] int pollDescriptor() const { return fDropDescriptor; }
         [[nodiscard]] Result beginFileDrag(WindowBackendWayland& window, const std::filesystem::path& path,
-                                           const BitmapBuffer* preview, Point hotspot);
+                                           const internal::DragPreview* preview);
         void appendPollDescriptors(std::vector<pollfd>& descriptors) const;
         void processEvents(short events);
         void windowRemoved(WindowBackendWayland& window);

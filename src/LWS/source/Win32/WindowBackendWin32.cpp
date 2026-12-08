@@ -1313,8 +1313,7 @@ namespace LWS
         return Result::Success;
     }
 
-    Result WindowBackendWin32::beginFileDrag(const std::filesystem::path& path, const BitmapBuffer* preview,
-                                             Point hotspot)
+    Result WindowBackendWin32::beginFileDrag(const std::filesystem::path& path, const internal::DragPreview* preview)
     {
         if (fHwnd == nullptr)
             return Result::InvalidState;
@@ -1326,7 +1325,7 @@ namespace LWS
             bool& active;
             ~Reset() { active = false; }
         } reset{fFileDragActive};
-        return internal::beginFileDrag(fHwnd, fDragAndDrop.get(), path, preview, hotspot);
+        return internal::beginFileDrag(fHwnd, fDragAndDrop.get(), path, preview);
     }
 
     bool WindowBackendWin32::drawBitmap(HDC dc) const

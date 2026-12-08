@@ -3,7 +3,7 @@
 #include "internal/ListenerState.hpp"
 #include "internal/PlatformBackend.hpp"
 #include "internal/WindowBackendAccess.hpp"
-#include "internal/BitmapValidation.hpp"
+#include "internal/DragPreview.hpp"
 
 #include <LWS/source/internal/Backends.hpp>
 
@@ -825,8 +825,10 @@ namespace LWS
             if (!layout || hotspot.x < 0 || hotspot.y < 0 || static_cast<uint32_t>(hotspot.x) >= preview->width ||
                 static_cast<uint32_t>(hotspot.y) >= preview->height)
                 return Result::InvalidArgument;
+            const internal::DragPreview validated{*preview, *layout, hotspot};
+            return impl_->backend->beginFileDrag(path, &validated);
         }
-        return impl_->backend->beginFileDrag(path, preview, hotspot);
+        return impl_->backend->beginFileDrag(path, nullptr);
     }
 
     bool Window::IsMouseInClientRect() const
