@@ -4,7 +4,7 @@
     #include <LWS/Win32/WindowExtensions.hpp>
     #include <climits>
     #include "internal/ClipboardMemory.hpp"
-    #include "../internal/WindowBackendAccess.hpp"
+    #include "../internal/ClipboardDelivery.hpp"
 namespace LWS
 {
     ClipboardResult SetClipboardText(Window& owner, std::string_view text)
@@ -31,26 +31,14 @@ namespace LWS
         if (!callback)
             return;
         auto& context = owner.GetPlatformContext();
-        const internal::WindowBackendAccess::DispatchScope windowDispatch(owner);
-        const internal::PlatformContextAccess::DispatchScope contextDispatch(context);
-        auto deliver = [&](ClipboardResult result, std::string text)
-        {
-            try
-            {
-                callback(result, std::move(text));
-            }
-            catch (...)
-            {
-                internal::PlatformContextAccess::ReportUnhandledException(context, std::current_exception());
-            }
-        };
+        const internal::ClipboardDelivery deliver(owner);
         std::string text;
         auto result = ClipboardResult::UnknownError;
         {
             const auto handle = Win32::GetHwnd(owner);
             if (!handle)
             {
-                deliver(ClipboardResult::UnknownError, {});
+                deliver(callback, ClipboardResult::UnknownError, {});
                 return;
             }
             internal::ClipboardSession session(*handle);
@@ -87,7 +75,7 @@ namespace LWS
         }
         // Delayed clipboard rendering may synchronously destroy the requesting window.
         if (owner.IsCreated() && context.IsUsable())
-            deliver(result, std::move(text));
+            deliver(callback, result, std::move(text));
     }
 }  // namespace LWS
 #endif

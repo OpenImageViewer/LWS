@@ -1,14 +1,14 @@
 #ifdef LWS_PLATFORM_X11
-    #include <LWS/TextClipboard.hpp>
+    #include "../internal/ClipboardDelivery.hpp"
 namespace LWS
 {
     ClipboardResult SetClipboardText(Window&, std::string_view)
     {
         return ClipboardResult::UnknownError;
     }
-    void RequestClipboardText(Window&, ClipboardTextCallback callback)
+    void RequestClipboardText(Window& owner, ClipboardTextCallback callback)
     {
-        callback(ClipboardResult::UnknownError, {});
+        internal::ClipboardDelivery{owner}(callback, ClipboardResult::UnknownError, {});
     }
 }  // namespace LWS
 #endif

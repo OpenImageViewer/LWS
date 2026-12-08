@@ -4,7 +4,7 @@
     #include "internal/WaylandTextClipboard.hpp"
     #include "internal/PlatformState.hpp"
     #include "internal/PipeReceive.hpp"
-    #include <LWS/source/internal/WindowBackendAccess.hpp>
+    #include <LWS/source/internal/ClipboardDelivery.hpp>
     #include <chrono>
     #include <cerrno>
     #include <fcntl.h>
@@ -18,21 +18,6 @@ namespace LWS::internal
 {
     namespace
     {
-        void DeliverClipboardText(Window& owner, ClipboardTextCallback& callback, ClipboardResult result,
-                                  std::string text) noexcept
-        {
-            auto& context = owner.GetPlatformContext();
-            const WindowBackendAccess::DispatchScope ownerDispatch(owner);
-            const PlatformContextAccess::DispatchScope contextDispatch(context);
-            try
-            {
-                callback(result, std::move(text));
-            }
-            catch (...)
-            {
-                PlatformContextAccess::ReportUnhandledException(context, std::current_exception());
-            }
-        }
         bool IsValidText(std::string_view text)
         {
             return text.find('\0') == std::string_view::npos && LLUtils::StringUtility::IsValidUtf8(text);
@@ -181,7 +166,7 @@ namespace LWS::internal
                 if (!request->cancelled && platform.context().IsUsable() && request->owner->IsCreated())
                 {
                     request->connection.Disconnect();
-                    DeliverClipboardText(*request->owner, request->callback, result, std::move(request->text));
+                    ClipboardDelivery{*request->owner}(request->callback, result, std::move(request->text));
                 }
             }
         }
@@ -273,7 +258,7 @@ namespace LWS::internal
         // this client lacks keyboard focus.
         if (!state.platform.hasKeyboardFocus())
         {
-            DeliverClipboardText(owner, callback, ClipboardResult::AccessDenied, {});
+            ClipboardDelivery{owner}(callback, ClipboardResult::AccessDenied, {});
             return;
         }
         auto request = std::make_unique<State::Request>();
@@ -290,7 +275,7 @@ namespace LWS::internal
             });
         if (!connection)
         {
-            DeliverClipboardText(owner, request->callback, ClipboardResult::UnknownError, {});
+            ClipboardDelivery{owner}(request->callback, ClipboardResult::UnknownError, {});
             return;
         }
         request->connection = std::move(*connection);
@@ -299,7 +284,7 @@ namespace LWS::internal
         request->synchronization.reset(wl_display_sync(state.platform.display()));
         if (!request->synchronization)
         {
-            DeliverClipboardText(owner, request->callback, ClipboardResult::UnknownError, {});
+            ClipboardDelivery{owner}(request->callback, ClipboardResult::UnknownError, {});
             return;
         }
         static const wl_callback_listener listener{State::synchronized};
@@ -331,7 +316,7 @@ namespace LWS
             platform.dataDevice().clipboard().requestText(owner, std::move(callback));
             return;
         }
-        internal::DeliverClipboardText(owner, callback, ClipboardResult::UnknownError, {});
+        internal::ClipboardDelivery{owner}(callback, ClipboardResult::UnknownError, {});
     }
 }  // namespace LWS
 #endif
