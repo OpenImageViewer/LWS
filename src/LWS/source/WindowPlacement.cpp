@@ -133,12 +133,12 @@ namespace LWS
         if (!*supported)
             return LWS::Result::NotSupported;
         const auto ownerBounds = owner.GetScreenBounds();
-        const auto childBounds = window.GetScreenBounds();
-        const auto monitors = platform.GetMonitors(true);
         if (!ownerBounds)
             return ownerBounds.error();
+        const auto childBounds = window.GetScreenBounds();
         if (!childBounds)
             return childBounds.error();
+        const auto monitors = platform.GetMonitors(true);
         if (!monitors)
             return monitors.error();
         if (monitors->empty())

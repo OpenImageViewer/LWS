@@ -21,17 +21,16 @@ namespace LWS::internal
     {
       public:
 
+        using MonitorMap = std::map<HMONITOR, MonitorDesc>;
         MonitorInfo();
 
         void refresh();
-        std::vector<MonitorDesc> getMonitors(bool allowRefresh = false);
+        const MonitorMap& getMonitors(bool allowRefresh = false);
         const MonitorDesc& getMonitorInfo(HMONITOR hMonitor, bool allowRefresh = false);
         const MonitorDesc& getPrimaryMonitor(bool allowRefresh = false);
         RECT getBoundingMonitorArea();
 
       private:
-
-        using MonitorMap = std::map<HMONITOR, MonitorDesc>;
 
         RECT getBoundingMonitorAreaInternal();
         static BOOL CALLBACK monitorEnumProc(HMONITOR hMonitor, HDC hdcMonitor, LPRECT lprcMonitor, LPARAM data);

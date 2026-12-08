@@ -489,10 +489,10 @@ namespace LWS::internal
 
     std::expected<std::vector<LWS::MonitorDesc>, Result> Win32PlatformBackendCommon::GetMonitors(bool allowRefresh)
     {
-        const auto monitors = monitors_.getMonitors(allowRefresh);
+        const auto& monitors = monitors_.getMonitors(allowRefresh);
         std::vector<LWS::MonitorDesc> result;
         result.reserve(monitors.size());
-        for (const auto& monitor : monitors)
+        for (const auto& [handle, monitor] : monitors)
             result.push_back(monitorDescFromWin32(monitor));
         return result;
     }

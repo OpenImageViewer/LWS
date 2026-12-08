@@ -60,14 +60,10 @@ namespace LWS::internal
         }
     }
 
-    std::vector<MonitorDesc> MonitorInfo::getMonitors(bool allowRefresh)
+    const MonitorInfo::MonitorMap& MonitorInfo::getMonitors(bool allowRefresh)
     {
         if (allowRefresh) refresh();
-        std::vector<MonitorDesc> result;
-        result.reserve(mHMonitorToDesc.size());
-        for (const auto& [handle, monitor] : mHMonitorToDesc)
-            result.push_back(monitor);
-        return result;
+        return mHMonitorToDesc;
     }
 
     const MonitorDesc& MonitorInfo::getMonitorInfo(HMONITOR hMonitor, bool allowRefresh)
