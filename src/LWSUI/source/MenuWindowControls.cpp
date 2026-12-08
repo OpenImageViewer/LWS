@@ -70,13 +70,16 @@ namespace LWSUI
     }
     Rect MenuBar::WindowButtonRect(WindowAction action) const
     {
-        return CalculateLayout().buttons[size_t(action)];
+        std::array<Rect, 3> buttons{};
+        LayoutWindowButtons(buttons);
+        return buttons[size_t(action)];
     }
     std::optional<MenuBar::WindowAction> MenuBar::HitWindowButton(float x, float y) const
     {
-        const auto layout = CalculateLayout();
+        std::array<Rect, 3> buttons{};
+        LayoutWindowButtons(buttons);
         for (auto action : actions)
-            if (layout.buttons[size_t(action)].Contains(x, y))
+            if (buttons[size_t(action)].Contains(x, y))
                 return action;
         return std::nullopt;
     }
@@ -218,6 +221,8 @@ namespace LWSUI
                 bar->ClearWindowPress();
                 return pressed;
             }
+            if (input.kind != InputKind::Move && input.kind != InputKind::Down && input.kind != InputKind::Up)
+                return false;
             const auto hit = bar->HitWindowButton(input.x, input.y);
             if (input.kind == InputKind::Move)
             {
@@ -230,8 +235,6 @@ namespace LWSUI
                 }
                 return hit.has_value() || bar->windowPressed_.has_value();
             }
-            if (input.kind != InputKind::Down && input.kind != InputKind::Up)
-                return false;
             if (input.button != LWS::MouseButton::Left)
                 return hit.has_value();
             if (input.kind == InputKind::Up && bar->windowPressed_)

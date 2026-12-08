@@ -121,6 +121,23 @@ namespace LWSUI
         span = std::clamp(span, 0.f, limit);
         return horizontal ? Size{span, Thickness()} : Size{Thickness(), span};
     }
+    float MenuBar::LayoutWindowButtons(std::array<Rect, 3>& buttons) const
+    {
+        const auto b = Bounds();
+        float right = b.x + b.width;
+        const float naturalButton = std::max(Style().menuBarHeight, Font().size * 2);
+        size_t count = 0;
+        for (size_t i = 0; i < buttons.size(); ++i)
+            count += HasWindowButton(WindowAction(i));
+        const float buttonWidth = count ? std::min(naturalButton, b.width / float(count)) : 0;
+        for (size_t i = buttons.size(); i-- > 0;)
+            if (HasWindowButton(WindowAction(i)))
+            {
+                right -= buttonWidth;
+                buttons[i] = {right, b.y, buttonWidth, b.height};
+            }
+        return right;
+    }
     MenuBar::Layout MenuBar::CalculateLayout() const
     {
         Layout layout;
@@ -129,18 +146,7 @@ namespace LWSUI
         const float icon = IconSpan();
         layout.icon = horizontal ? Rect{b.x, b.y, std::min(b.width, icon), b.height}
                                  : Rect{b.x, b.y, b.width, std::min(b.height, icon)};
-        float right = b.x + b.width;
-        const float naturalButton = std::max(Style().menuBarHeight, Font().size * 2);
-        size_t count = 0;
-        for (size_t i = 0; i < layout.buttons.size(); ++i)
-            count += HasWindowButton(WindowAction(i));
-        const float buttonWidth = count ? std::min(naturalButton, b.width / float(count)) : 0;
-        for (size_t i = layout.buttons.size(); i-- > 0;)
-            if (HasWindowButton(WindowAction(i)))
-            {
-                right -= buttonWidth;
-                layout.buttons[i] = {right, b.y, buttonWidth, b.height};
-            }
+        const float right = LayoutWindowButtons(layout.buttons);
         // Combined-content bars keep their current minimum policy; a guaranteed drag strip is deferred.
         layout.itemsArea = b;
         if (horizontal)

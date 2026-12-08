@@ -128,6 +128,7 @@ namespace LWSUI
             std::array<Rect, 3> buttons{};
             std::vector<Rect> items;
         };
+        float LayoutWindowButtons(std::array<Rect, 3>& buttons) const;
         Layout CalculateLayout() const;
         friend class UIHost;
         using Container::Add;
