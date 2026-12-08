@@ -149,6 +149,18 @@ TEST_CASE("Grid sorting is typed stable and independent of model order", "[ui][g
     REQUIRE_FALSE(grid.Sort("name", GridSortDirection::Ascending));
     REQUIRE(grid.SortDirection() == GridSortDirection::None);
 }
+TEST_CASE("External sort indicator preserves grid order and selection", "[ui][grid][sort]")
+{
+    GridView grid;
+    Setup(grid, Model());
+    REQUIRE(grid.SelectCell({2, "name"}));
+    grid.SetSortIndicator("number", GridSortDirection::Ascending);
+    REQUIRE(grid.DisplayRowId(0) == 1);
+    REQUIRE(grid.SortDirection() == GridSortDirection::None);
+    REQUIRE(grid.CurrentCell() == GridCell{2, "name"});
+    grid.SetSortIndicator({}, GridSortDirection::None);
+    REQUIRE(grid.DisplayRowId(0) == 1);
+}
 TEST_CASE("Grid row selection handles ranges toggles sorting and removal", "[ui][grid][selection]")
 {
     auto model = Model();

@@ -257,8 +257,8 @@ namespace LWSUI
                     background = a.headerHover.value_or(theme.hoverSurface);
                 canvas.Fill(header.x, header.y, header.width, header.height, background);
                 auto textBounds = header;
-                const bool sorted = o.sortGlyphs && impl_->sortColumn == column.id &&
-                                    impl_->direction != GridSortDirection::None;
+                const bool sorted = o.sortGlyphs && impl_->indicatorColumn == column.id &&
+                                    impl_->indicatorDirection != GridSortDirection::None;
                 if (sorted)
                     textBounds.width = std::max(0.f, textBounds.width - 18);
                 AlignedText(canvas, column.header, textBounds, a.headerAlignment, a.headerPadding,
@@ -267,7 +267,7 @@ namespace LWSUI
                 if (sorted)
                 {
                     const float x = header.x + header.width - 12, y = header.y + header.height / 2;
-                    const float dy = impl_->direction == GridSortDirection::Ascending ? -3.f : 3.f;
+                    const float dy = impl_->indicatorDirection == GridSortDirection::Ascending ? -3.f : 3.f;
                     canvas.Line(x - 4, y - dy, x, y + dy, 1.5f, theme.accent);
                     canvas.Line(x, y + dy, x + 4, y - dy, 1.5f, theme.accent);
                 }

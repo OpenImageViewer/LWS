@@ -12,6 +12,8 @@ namespace LWSUI
         internal::GridLayout layout;
         internal::GridProjection projection;
         internal::GridSelection selection;
+        GridColumnId indicatorColumn;
+        GridSortDirection indicatorDirection = GridSortDirection::None;
         GridColumnId sortColumn;
         GridSortDirection direction = GridSortDirection::None;
         GridScrollOffset offset;

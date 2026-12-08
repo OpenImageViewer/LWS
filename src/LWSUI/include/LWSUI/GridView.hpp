@@ -202,6 +202,8 @@ namespace LWSUI
         bool MoveColumn(const GridColumnId&, size_t index);
         bool ResizeColumn(const GridColumnId&, float width);
         bool AutoSizeColumn(const GridColumnId&);
+        // Display externally ordered results without rebuilding the row projection.
+        void SetSortIndicator(const GridColumnId&, GridSortDirection);
         bool Sort(const GridColumnId&, GridSortDirection);
         GridColumnId SortColumn() const;
         GridSortDirection SortDirection() const;
