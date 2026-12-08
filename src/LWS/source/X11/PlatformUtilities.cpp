@@ -32,7 +32,7 @@ namespace LWS::internal
 
         void setVisible(bool) override {}
         void setCursorShape(CursorShape) override {}
-        Result setCustomCursor(const BitmapBuffer&, Point) override { return Result::NotSupported; }
+        Result setCustomCursor(const Bitmap&, Point) override { return Result::NotSupported; }
         BackendId backend() const override { return BackendId::X11; }
     };
 

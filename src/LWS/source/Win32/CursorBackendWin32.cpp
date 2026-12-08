@@ -6,7 +6,7 @@
     #include <utility>
 
     #include <LWS/source/Win32/internal/CursorBackendWin32.hpp>
-    #include <LWS/source/internal/BitmapPixels.hpp>
+    #include <cstring>
     #include "internal/BgraDib.hpp"
 
 namespace
@@ -69,12 +69,10 @@ namespace LWS
             DestroyCursor(previous);
     }
 
-    Result CursorBackendWin32::setCustomCursor(const BitmapBuffer& bmp, Point hotspot)
+    Result CursorBackendWin32::setCustomCursor(const Bitmap& bitmap, Point hotspot)
     {
-        const auto layout = internal::validateBitmapBuffer(bmp);
-        if (!layout.has_value() ||
-            (bmp.format != BitmapPixelFormat::Bgra8 && bmp.format != BitmapPixelFormat::Bgra8Premultiplied) ||
-            bmp.width > static_cast<uint32_t>(std::numeric_limits<LONG>::max()) ||
+        const auto bmp = bitmap.GetBuffer();
+        if (bmp.width > static_cast<uint32_t>(std::numeric_limits<LONG>::max()) ||
             bmp.height > static_cast<uint32_t>(std::numeric_limits<LONG>::max()))
         {
             return Result::Failure;
@@ -92,7 +90,7 @@ namespace LWS
             return Result::Failure;
         }
 
-        internal::copyBitmapPixels(bmp, *layout, static_cast<std::byte*>(pixels));
+        std::memcpy(pixels, bmp.pixels.data(), bmp.pixels.size());
 
         HBITMAP mask_bitmap = CreateBitmap(static_cast<int>(bmp.width), static_cast<int>(bmp.height), 1, 1, nullptr);
         if (mask_bitmap == nullptr)

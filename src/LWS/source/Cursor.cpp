@@ -63,9 +63,9 @@ namespace LWS
         return std::get<CursorShape>(resource_->value);
     }
 
-    BitmapBuffer Cursor::BitmapData() const
+    const Bitmap& Cursor::BitmapData() const
     {
-        return std::get<Resource::Custom>(resource_->value).bitmap->GetBuffer();
+        return *std::get<Resource::Custom>(resource_->value).bitmap;
     }
 
     Point Cursor::Hotspot() const

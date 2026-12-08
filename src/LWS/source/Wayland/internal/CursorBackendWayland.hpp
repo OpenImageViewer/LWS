@@ -21,7 +21,7 @@ namespace LWS
 
         void setVisible(bool visible) override;
         void setCursorShape(CursorShape shape) override;
-        [[nodiscard]] Result setCustomCursor(const BitmapBuffer& bmp, Point hotspot) override;
+        [[nodiscard]] Result setCustomCursor(const Bitmap& bmp, Point hotspot) override;
         BackendId backend() const override { return BackendId::Wayland; }
 
       private:

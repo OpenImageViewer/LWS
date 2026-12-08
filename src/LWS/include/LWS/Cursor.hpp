@@ -35,7 +35,7 @@ namespace LWS
 
         [[nodiscard]] bool IsCustom() const;
         [[nodiscard]] CursorShape Shape() const;
-        [[nodiscard]] BitmapBuffer BitmapData() const;
+        [[nodiscard]] const Bitmap& BitmapData() const;
         [[nodiscard]] Point Hotspot() const;
 
         std::shared_ptr<const Resource> resource_;

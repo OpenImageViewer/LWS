@@ -65,7 +65,7 @@ namespace LWS
             virtual ~ICursorBackend() = default;
             virtual void setVisible(bool visible) = 0;
             virtual void setCursorShape(CursorShape shape) = 0;
-            [[nodiscard]] virtual Result setCustomCursor(const BitmapBuffer& bitmap, Point hotspot) = 0;
+            [[nodiscard]] virtual Result setCustomCursor(const Bitmap& bitmap, Point hotspot) = 0;
             [[nodiscard]] virtual BackendId backend() const = 0;
         };
 

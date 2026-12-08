@@ -305,7 +305,7 @@ namespace LWS
         }
     }
 
-    Result CursorBackendWayland::setCustomCursor(const BitmapBuffer&, Point)
+    Result CursorBackendWayland::setCustomCursor(const Bitmap&, Point)
     {
         // Uploading custom cursor images is not implemented by the Wayland backend.
         return Result::NotSupported;
