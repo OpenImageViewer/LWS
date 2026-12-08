@@ -61,6 +61,9 @@ namespace LWSUI
 
       private:
 
+        template <class Offset>
+        Offset OffsetShowingSelection(Offset first) const;
+
         size_t MaxFirstItem() const;
         size_t MaxFirstRow() const;
         double MaxScrollOffset() const;

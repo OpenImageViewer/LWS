@@ -5,6 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <utility>
+#include <type_traits>
 
 namespace LWSUI
 {
@@ -101,44 +102,31 @@ namespace LWSUI
         if (ensureVisible)
         {
             if (smoothScroll_)
-            {
-                if (singleRow_)
-                {
-                    const double visibleItems = viewportWidth_ / (itemSize_.width + gap_);
-                    if (selected_ < smoothOffset_)
-                        SetScrollOffset(static_cast<double>(selected_));
-                    else if (selected_ + 1 > smoothOffset_ + visibleItems)
-                        SetScrollOffset(selected_ + 1 - visibleItems);
-                }
-                else
-                {
-                    const auto row = selected_ / columns_;
-                    const double visibleRows = viewportHeight_ / (itemSize_.height + gap_);
-                    if (row < smoothOffset_)
-                        SetScrollOffset(static_cast<double>(row));
-                    else if (row + 1 > smoothOffset_ + visibleRows)
-                        SetScrollOffset(row + 1 - visibleRows);
-                }
-            }
+                SetScrollOffset(OffsetShowingSelection(smoothOffset_));
             else if (singleRow_)
-            {
-                const auto visibleItems = static_cast<size_t>(
-                    std::max(1.f, std::floor(viewportWidth_ / (itemSize_.width + gap_))));
-                if (selected_ < firstItem_)
-                    SetFirstItem(selected_);
-                else if (selected_ >= firstItem_ + visibleItems)
-                    SetFirstItem(selected_ - visibleItems + 1);
-            }
+                SetFirstItem(OffsetShowingSelection(firstItem_));
             else
-            {
-                const auto row = selected_ / columns_;
-                if (row < firstRow_)
-                    SetFirstRow(row);
-                else if (row >= firstRow_ + fullyVisibleRows_)
-                    SetFirstRow(row - fullyVisibleRows_ + 1);
-            }
+                SetFirstRow(OffsetShowingSelection(firstRow_));
         }
         Invalidate();
+    }
+
+    template <class Offset>
+    Offset TileView::OffsetShowingSelection(Offset first) const
+    {
+        const auto index = singleRow_ ? selected_ : selected_ / columns_;
+        if (index < first)
+            return static_cast<Offset>(index);
+        const auto extent = singleRow_ ? viewportWidth_ / (itemSize_.width + gap_)
+                                       : viewportHeight_ / (itemSize_.height + gap_);
+        if constexpr (std::is_integral_v<Offset>)
+        {
+            const auto visible = singleRow_ ? static_cast<size_t>(std::max(1.f, std::floor(extent)))
+                                            : fullyVisibleRows_;
+            return index - first >= visible ? index - visible + 1 : first;
+        }
+        else
+            return index + 1 > first + extent ? index + 1 - static_cast<double>(extent) : first;
     }
 
     TileViewViewport TileView::GetViewport() const
@@ -241,22 +229,12 @@ namespace LWSUI
         if (singleRow_)
         {
             firstItem_ = std::min(firstItem_, MaxFirstItem());
-            if (selected_ < itemCount_ && smoothScroll_)
+            if (selected_ < itemCount_)
             {
-                const double visibleItems = viewportWidth_ / widthPitch;
-                if (selected_ < smoothOffset_)
-                    smoothOffset_ = static_cast<double>(selected_);
-                else if (selected_ + 1 > smoothOffset_ + visibleItems)
-                    smoothOffset_ = selected_ + 1 - visibleItems;
-            }
-            else if (selected_ < itemCount_)
-            {
-                const auto visibleItems = static_cast<size_t>(std::max(1.f, std::floor(viewportWidth_ / widthPitch)));
-                if (selected_ < firstItem_)
-                    firstItem_ = selected_;
-                else if (selected_ >= firstItem_ + visibleItems)
-                    firstItem_ = selected_ - visibleItems + 1;
-                firstItem_ = std::min(firstItem_, MaxFirstItem());
+                if (smoothScroll_)
+                    smoothOffset_ = OffsetShowingSelection(smoothOffset_);
+                else
+                    firstItem_ = std::min(OffsetShowingSelection(firstItem_), MaxFirstItem());
             }
             const auto maximum = MaxFirstItem();
             const double smoothMaximum = MaxScrollOffset();
@@ -273,23 +251,12 @@ namespace LWSUI
         else
         {
             firstRow_ = std::min(firstRow_, MaxFirstRow());
-            if (selected_ < itemCount_ && smoothScroll_)
+            if (selected_ < itemCount_)
             {
-                const auto selectedRow = selected_ / columns_;
-                const double rowsInView = viewportHeight_ / heightPitch;
-                if (selectedRow < smoothOffset_)
-                    smoothOffset_ = static_cast<double>(selectedRow);
-                else if (selectedRow + 1 > smoothOffset_ + rowsInView)
-                    smoothOffset_ = selectedRow + 1 - rowsInView;
-            }
-            else if (selected_ < itemCount_)
-            {
-                const auto selectedRow = selected_ / columns_;
-                if (selectedRow < firstRow_)
-                    firstRow_ = selectedRow;
-                else if (selectedRow >= firstRow_ + fullyVisibleRows_)
-                    firstRow_ = selectedRow - fullyVisibleRows_ + 1;
-                firstRow_ = std::min(firstRow_, MaxFirstRow());
+                if (smoothScroll_)
+                    smoothOffset_ = OffsetShowingSelection(smoothOffset_);
+                else
+                    firstRow_ = std::min(OffsetShowingSelection(firstRow_), MaxFirstRow());
             }
             const auto maximum = MaxFirstRow();
             const double smoothMaximum = MaxScrollOffset();
