@@ -271,9 +271,11 @@ namespace LWSUI
         }
         for (auto& column : columns)
             if (column.widthMode == GridWidthMode::Content &&
-                (change.kind == GridModelChange::Kind::Structure || change.cell.column == column.id))
+                (change.kind == GridModelChange::Kind::Structure ||
+                 (change.kind == GridModelChange::Kind::Value && change.cell.column == column.id)))
                 column.width = ContentWidth(column);
-        if (change.kind == GridModelChange::Kind::Structure || change.cell.column == sortColumn)
+        if (change.kind == GridModelChange::Kind::Structure ||
+            (change.kind == GridModelChange::Kind::Value && change.cell.column == sortColumn))
             Rebuild();
         owner.Invalidate(change.kind == GridModelChange::Kind::Structure);
     }
@@ -499,7 +501,8 @@ namespace LWSUI
                     retained.column.clear();
             }
             else
-                retained = Selection().front();
+                retained = *std::ranges::min_element(impl_->selection.cells,
+                    [&](const auto& a, const auto& b) { return impl_->SelectionBefore(a, b); });
             impl_->Publish(impl_->selection.Replace({retained}));
         }
         if (!impl_->options.sorting && impl_->direction != GridSortDirection::None)
@@ -514,9 +517,16 @@ namespace LWSUI
             (appearance.headerFont &&
              (!std::isfinite(appearance.headerFont->size) || appearance.headerFont->size <= 0)))
             throw std::invalid_argument("Invalid grid appearance dimensions");
+        const auto& old = impl_->appearance;
+        const bool sizingChanged = old.headerFont != appearance.headerFont ||
+                                   old.headerPadding != appearance.headerPadding ||
+                                   old.cellPadding != appearance.cellPadding;
+        const bool layoutChanged = sizingChanged || old.borderWidth != appearance.borderWidth ||
+                                   old.headerAlignment != appearance.headerAlignment;
         impl_->appearance = std::move(appearance);
-        impl_->SizeContentColumns();
-        Invalidate(true);
+        if (sizingChanged)
+            impl_->SizeContentColumns();
+        Invalidate(layoutChanged);
     }
     bool GridView::SetColumnVisible(const GridColumnId& id, bool visible)
     {
@@ -724,20 +734,21 @@ namespace LWSUI
     {
         return impl_->selection.Selected(cell, impl_->options.fullRowSelect);
     }
+    bool GridView::Impl::SelectionBefore(const GridCell& a, const GridCell& b)
+    {
+        const auto x = projection.Index(*model, a.row).value_or(0),
+                   y = projection.Index(*model, b.row).value_or(0);
+        if (x != y)
+            return x < y;
+        if (a.column.empty() || b.column.empty())
+            return a.column < b.column;
+        return Column(a.column) < Column(b.column);
+    }
     std::vector<GridCell> GridView::Selection() const
     {
         std::vector<GridCell> result(impl_->selection.cells.begin(), impl_->selection.cells.end());
         std::sort(result.begin(), result.end(),
-                  [&](const auto& a, const auto& b)
-                  {
-                      const auto x = impl_->projection.Index(*impl_->model, a.row).value_or(0),
-                                 y = impl_->projection.Index(*impl_->model, b.row).value_or(0);
-                      if (x != y)
-                          return x < y;
-                      if (a.column.empty() || b.column.empty())
-                          return a.column < b.column;
-                      return impl_->Column(a.column) < impl_->Column(b.column);
-                  });
+                  [&](const auto& a, const auto& b) { return impl_->SelectionBefore(a, b); });
         return result;
     }
     void GridView::ClearSelection()

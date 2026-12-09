@@ -63,6 +63,7 @@ namespace LWSUI
         float pressX = 0, pressY = 0;
         Impl(GridView& grid);
         GridColumn* Column(const GridColumnId& id);
+        bool SelectionBefore(const GridCell& a, const GridCell& b);
         const GridModelColumn* Definition(const GridColumnId& id) const;
         bool Valid(const GridCell& cell) const;
         bool Editable(const GridCell& cell);

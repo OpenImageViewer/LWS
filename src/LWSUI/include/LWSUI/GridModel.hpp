@@ -51,7 +51,9 @@ namespace LWSUI
     };
     // UI-thread confined. Identities are unique and survive display-order changes.
     // IndexOf must be efficient for models with large row counts.
-    // Notify after state changes. Structural changes during callbacks must be posted.
+    // Queries must be stable and free of required side effects during sorting/sizing.
+    // Notify after state changes. Structural changes during callbacks (including validate) must be posted.
+    // Editability notifications change permissions only; value/display changes need Value or Structure.
     class GridModel
     {
       public:

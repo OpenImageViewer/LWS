@@ -58,11 +58,15 @@ namespace LWSUI::internal
                 return;
             order_.resize(model.RowCount());
             std::iota(order_.begin(), order_.end(), size_t{});
+            std::vector<GridValue> values;
+            values.reserve(order_.size());
+            for (size_t i = 0; i < order_.size(); ++i)
+                values.push_back(model.Value({model.RowId(i), column->id}));
             std::stable_sort(order_.begin(), order_.end(),
                              [&](size_t a, size_t b)
                              {
-                                 const auto x = model.Value({model.RowId(a), column->id}),
-                                            y = model.Value({model.RowId(b), column->id});
+                                 const auto& x = values[a];
+                                 const auto& y = values[b];
                                  const int result = column->compare ? column->compare(x, y) : CompareGridValues(x, y);
                                  return direction == GridSortDirection::Ascending ? result < 0 : result > 0;
                              });

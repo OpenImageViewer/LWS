@@ -133,7 +133,8 @@ namespace LWSUI
     }
     GridStatus MemoryGridModel::SetValue(const GridCell& cell, const GridValue& value)
     {
-        if (!IndexOf(cell.row))
+        const auto index = IndexOf(cell.row);
+        if (!index)
             return std::unexpected("Unknown grid row");
         auto col = std::ranges::find(columns_, cell.column, &GridModelColumn::id);
         if (col == columns_.end())
@@ -143,7 +144,7 @@ namespace LWSUI
         if (validate)
             if (auto status = validate(cell, value); !status)
                 return status;
-        auto& target = rows_[*IndexOf(cell.row)].values[size_t(col - columns_.begin())];
+        auto& target = rows_[*index].values[size_t(col - columns_.begin())];
         if (target == value)
             return {};
         target = value;

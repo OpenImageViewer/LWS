@@ -240,6 +240,7 @@ namespace LWSUI
         void Move(float delta, EditPhase phase);
         void Complete(EditPhase phase);
         float Extent() const;
+        float ClampFirstPaneSize(float size, float extent) const;
         Control *first_, *second_;
         Grip* grip_;
         Orientation orientation_;

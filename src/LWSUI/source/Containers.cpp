@@ -218,16 +218,14 @@ namespace LWSUI
         if (content_) content_->Arrange({b.x - offset_.width, b.y - offset_.height, extent_.width, extent_.height});
         bar_->SetDynamicResolution(options_.dynamicResolution);
         horizontal_->SetDynamicResolution(options_.dynamicResolution);
-        bar_->SetInwardDistance(options_.inwardDistance);
-        bar_->SetResolutionFraction(options_.resolutionFraction);
-        bar_->SetOutwardAcceleration(options_.outwardAcceleration);
-        bar_->SetMaximumScrollSpeed(options_.maximumScrollSpeed);
-        bar_->SetOutwardDistance(options_.outwardDistance);
-        horizontal_->SetInwardDistance(options_.inwardDistance);
-        horizontal_->SetResolutionFraction(options_.resolutionFraction);
-        horizontal_->SetOutwardAcceleration(options_.outwardAcceleration);
-        horizontal_->SetMaximumScrollSpeed(options_.maximumScrollSpeed);
-        horizontal_->SetOutwardDistance(options_.outwardDistance);
+        for (auto* scrollBar : {bar_, horizontal_})
+        {
+            scrollBar->SetInwardDistance(options_.inwardDistance);
+            scrollBar->SetResolutionFraction(options_.resolutionFraction);
+            scrollBar->SetOutwardAcceleration(options_.outwardAcceleration);
+            scrollBar->SetMaximumScrollSpeed(options_.maximumScrollSpeed);
+            scrollBar->SetOutwardDistance(options_.outwardDistance);
+        }
         bar_->ConfigureResolution(b, std::max(0.f, extent_.height - viewport_.height), Style().scrollStep, options_.resolution);
         horizontal_->ConfigureResolution(b, std::max(0.f, extent_.width - viewport_.width), Style().scrollStep, options_.resolution);
         bar_->SetVisible(extent_.height > viewport_.height);

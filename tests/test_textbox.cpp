@@ -851,6 +851,23 @@ TEST_CASE("Dynamic color masks advance fields and reject edits atomically", "[ui
     REQUIRE(env.text->Text() == "#FF-F0-D2-FF");
     REQUIRE(env.text->Validation().empty());
 }
+TEST_CASE("Installing a dynamic mask preserves the interpretation of its formatted display", "[ui][text][dynamic-mask]")
+{
+    TextBox decimal("123");
+    REQUIRE(decimal.SetInputMask(internal::ColorInputMask()));
+    REQUIRE(decimal.Text() == "123,");
+    REQUIRE(decimal.Dispatch({.kind = InputKind::Text, .text = "a"}));
+    REQUIRE(decimal.Text() == "123,");
+
+    // Uppercasing changes which profile has the longest matching prefix.
+    DynamicMaskDefinition definition;
+    definition.profiles = {{.base = 16, .uppercaseDigits = true},
+                           {.prefix = "A", .fieldCount = 2, .maximumDigits = 1, .maximumValue = 9}};
+    TextBox overlapping("a1");
+    REQUIRE(overlapping.SetInputMask(definition));
+    REQUIRE(overlapping.Text() == "A1,");
+}
+
 TEST_CASE("Dynamic mask definitions and replacements preserve the previous state on failure", "[ui][text][dynamic-mask]")
 {
     TextBox text("#01-02-03-04");

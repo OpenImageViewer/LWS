@@ -19,15 +19,16 @@ namespace LWSUI::internal
         static std::expected<DynamicMask, std::string> Create(const DynamicMaskDefinition& definition)
         {
             if (definition.profiles.empty()) return std::unexpected("A dynamic mask needs profiles");
-            std::vector<std::string> prefixes;
-            for (const auto& p : definition.profiles)
+            const auto& profiles = definition.profiles;
+            for (auto it = profiles.begin(); it != profiles.end(); ++it)
             {
+                const auto& p = *it;
                 if (p.base < 2 || p.base > 36 || !p.fieldCount || p.fieldCount > 1024 || !p.minimumDigits ||
                     p.minimumDigits > p.maximumDigits || p.maximumDigits > 64 || p.minimumValue > p.maximumValue ||
                     p.separator < 33 || p.separator > 126 || (Digit(p.separator) >= 0 && unsigned(Digit(p.separator)) < p.base) ||
                     std::any_of(p.prefix.begin(), p.prefix.end(), [](unsigned char c) { return c < 33 || c > 126; }) ||
                     p.prefix.find(p.separator) != p.prefix.npos || (p.inferFromDigits && p.prefix.empty()) ||
-                    std::find(prefixes.begin(), prefixes.end(), p.prefix) != prefixes.end())
+                    std::ranges::find(profiles.begin(), it, p.prefix, &DynamicMaskProfile::prefix) != it)
                     return std::unexpected("Invalid dynamic mask profile");
                 uint64_t capacity = 0;
                 for (unsigned i = 0; i < p.maximumDigits; ++i)
@@ -37,7 +38,6 @@ namespace LWSUI::internal
                     capacity = capacity * p.base + p.base - 1;
                 }
                 if (p.maximumValue > capacity) return std::unexpected("Mask bounds exceed field width");
-                prefixes.push_back(p.prefix);
             }
             return DynamicMask{definition};
         }
@@ -102,7 +102,8 @@ namespace LWSUI::internal
                     generated = true;
                 }
             }
-            return Edit{display, display.size(), !p->prefix.empty() || input.find(p->separator) != input.npos};
+            const auto caret = display.size();
+            return Edit{std::move(display), caret, !p->prefix.empty() || input.find(p->separator) != input.npos};
         }
         bool Complete(std::string_view display) const
         {
@@ -128,9 +129,9 @@ namespace LWSUI::internal
                 (definition.pasteReplacesValue || (definition.normalizePaste &&
                     (replacingAll || (current && display == current->prefix)))))
             {
+                if (!definition.normalizePaste) return Format(input);
                 const auto prefix = replacingAll || !current ? std::string_view{} : std::string_view(current->prefix);
-                auto normalized = definition.normalizePaste ? definition.normalizePaste(input, prefix)
-                    : std::expected<std::string, std::string>{input};
+                auto normalized = definition.normalizePaste(input, prefix);
                 if (!normalized) return std::unexpected(normalized.error());
                 return Format(*normalized);
             }
@@ -153,7 +154,11 @@ namespace LWSUI::internal
                     proposed.replace(rawFirst, rawLast - rawFirst, input);
                     bool rangeRejected = false;
                     for (size_t offset = 0; offset < proposed.size(); offset += fallback->maximumDigits)
-                        rangeRejected |= !Valid(std::string_view(proposed).substr(offset, fallback->maximumDigits), *fallback);
+                        if (!Valid(std::string_view(proposed).substr(offset, fallback->maximumDigits), *fallback))
+                        {
+                            rangeRejected = true;
+                            break;
+                        }
                     for (const auto& candidate : definition.profiles)
                     {
                         if (!candidate.inferFromDigits) continue;
@@ -177,7 +182,7 @@ namespace LWSUI::internal
             if (replacingAll) return Format(input);
             if (Provisional(display) && first == display.size() && last == first)
                 return Format(std::string(display) + input);
-            const auto* p = Profile(display);
+            const auto* p = current;
             if (p && display == p->prefix && input.empty())
             {
                 auto remaining = std::string(display);
@@ -240,7 +245,7 @@ namespace LWSUI::internal
                 if (i == active) caret = result.size() + at;
                 result += fields[i];
             }
-            return Edit{result, caret, explicitProfile || !p->prefix.empty() || input.find(p->separator) != input.npos};
+            return Edit{std::move(result), caret, explicitProfile || !p->prefix.empty() || input.find(p->separator) != input.npos};
         }
     };
 }

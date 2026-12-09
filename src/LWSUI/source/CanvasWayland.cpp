@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <map>
+#include <deque>
 #include <numbers>
 #include <tuple>
 #include <pango/pangocairo.h>
@@ -48,8 +49,10 @@ namespace LWSUI
         cairo_t* context = nullptr;
         using LayoutPtr = std::unique_ptr<PangoLayout, decltype(&g_object_unref)>;
         std::map<internal::LayoutKey, LayoutPtr, internal::LayoutKeyLess> layouts;
+        std::deque<decltype(layouts)::iterator> layoutOrder;
         ~Impl()
         {
+            layoutOrder.clear();
             layouts.clear();
             if (context)
                 cairo_destroy(context);
@@ -62,10 +65,11 @@ namespace LWSUI
             const internal::LayoutKeyView key{text, wrap ? width : 100000.f, font, wrap};
             if (auto found = layouts.find(key); found != layouts.end())
                 return found->second.get();
-            // Bound memory with simple eviction. An LRU needs extra ownership and
-            // recency bookkeeping; defer it until measured cache churn warrants it.
-            if (layouts.size() > 512)
-                layouts.clear();
+            if (layouts.size() >= 512)
+            {
+                layouts.erase(layoutOrder.front());
+                layoutOrder.pop_front();
+            }
             PangoLayout* layout = pango_cairo_create_layout(context);
             pango_layout_set_text(layout, text.data(), int(text.size()));
             auto* description = pango_font_description_new();
@@ -82,6 +86,8 @@ namespace LWSUI
             }
             auto entry = layouts.emplace(internal::LayoutKey{std::string(text), key.width, font, wrap},
                                          LayoutPtr(layout, &g_object_unref));
+            if (entry.second)
+                layoutOrder.push_back(entry.first);
             return entry.first->second.get();
         }
     };

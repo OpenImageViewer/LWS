@@ -102,6 +102,89 @@ namespace
         GridStatus SetValue(const GridCell&, const GridValue&) override { return std::unexpected("Read-only model"); }
     };
 }  // namespace
+TEST_CASE("Grid sorting and sizing avoid redundant value reads", "[ui][grid][optimization]")
+{
+    auto model = std::make_shared<CountingModel>();
+    model->rows = 64;
+    GridView grid;
+    Setup(grid, model);
+    model->reads = 0;
+    REQUIRE(grid.Sort("a", GridSortDirection::Descending));
+    REQUIRE(model->reads == model->rows);
+    model->reads = 0;
+    model->OnChange.Raise({GridModelChange::Kind::Editability, {1, "a"}});
+    REQUIRE(model->reads == 0);
+
+    auto columns = grid.Columns();
+    columns[0].widthMode = GridWidthMode::Content;
+    columns[0].minimumWidth = columns[0].maximumWidth = 40;
+    columns[0].header = std::string(100, 'W');
+    grid.SetColumns(columns);
+    model->reads = 0;
+    REQUIRE(grid.AutoSizeColumn("a"));
+    REQUIRE(model->reads == 0);
+}
+
+TEST_CASE("Grid color changes preserve sizing and sizing inputs refresh it", "[ui][grid][optimization]")
+{
+    auto model = std::make_shared<CountingModel>();
+    model->rows = 8;
+    GridView grid;
+    Setup(grid, model);
+    auto columns = grid.Columns();
+    columns[0].widthMode = GridWidthMode::Content;
+    grid.SetColumns(columns);
+    auto appearance = grid.Appearance();
+    appearance.headerBackground = LLUtils::Color{0x16477affu};
+    model->reads = 0;
+    grid.SetAppearance(appearance);
+    REQUIRE(model->reads == 0);
+    appearance.cellPadding += 1;
+    grid.SetAppearance(appearance);
+    REQUIRE(model->reads == model->rows);
+}
+
+TEST_CASE("Single selection retains display-first cell when current is unselected", "[ui][grid][optimization]")
+{
+    GridView grid;
+    Setup(grid, Model());
+    auto options = grid.Options();
+    options.fullRowSelect = false;
+    options.multipleSelection = true;
+    grid.SetOptions(options);
+    REQUIRE(grid.SelectCell({1, "name"}));
+    REQUIRE(grid.SelectCell({3, "number"}, false, true));
+    REQUIRE(grid.SelectCell({4, "name"}, false, false, true));
+    REQUIRE(grid.Sort("name", GridSortDirection::Ascending));
+    const auto expected = grid.Selection().front();
+    options.multipleSelection = false;
+    grid.SetOptions(options);
+    REQUIRE(grid.Selection() == std::vector<GridCell>{expected});
+}
+
+TEST_CASE("Built-in grid checkboxes skip text but custom renderers receive it", "[ui][grid][optimization]")
+{
+    GridView grid;
+    Setup(grid, Model());
+    auto columns = grid.Columns();
+    size_t formats = 0, renders = 0;
+    columns[2].format = [&](const GridValue&) { ++formats; return std::string("formatted"); };
+    grid.SetColumns(columns);
+    Canvas canvas;
+    canvas.Begin(600, 400);
+    grid.Render(canvas);
+    REQUIRE(formats == 0);
+    columns[2].render = [&](Canvas&, const GridCellPresentation& cell)
+    {
+        ++renders;
+        REQUIRE(cell.text == "formatted");
+    };
+    grid.SetColumns(columns);
+    grid.Render(canvas);
+    REQUIRE(renders > 0);
+    REQUIRE(formats == renders);
+}
+
 TEST_CASE("Grid model validates values and emits only completed changes", "[ui][grid][model]")
 {
     auto model = Model();

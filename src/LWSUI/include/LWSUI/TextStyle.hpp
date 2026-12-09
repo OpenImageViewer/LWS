@@ -51,7 +51,7 @@ namespace LWSUI
     inline std::vector<TextRange> FindTextMatches(std::string_view text, std::string_view pattern)
     {
         std::vector<TextRange> result;
-        if (pattern.empty())
+        if (pattern.empty() || pattern.size() > text.size())
             return result;
         const auto haystack = FoldSearchText(std::string(text));
         const auto needle = FoldSearchText(std::string(pattern));

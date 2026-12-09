@@ -364,6 +364,13 @@ namespace LWSUI
         dividerSize_ = value;
         Invalidate(true);
     }
+    float SplitPanel::ClampFirstPaneSize(float size, float extent) const
+    {
+        const float total = firstMinimum_ + secondMinimum_;
+        const float factor = total > extent && total > 0 ? extent / total : 1;
+        return std::clamp(size, firstMinimum_ * factor,
+                          std::max(firstMinimum_ * factor, extent - secondMinimum_ * factor));
+    }
     void SplitPanel::OnArrange()
     {
         const auto b = Bounds();
@@ -371,12 +378,11 @@ namespace LWSUI
             CancelDrag();
         arrangedSize_ = {b.width, b.height};
         const bool horizontal = orientation_ == Orientation::Horizontal;
-        const float extent = Extent(), total = firstMinimum_ + secondMinimum_;
-        const float factor = total > extent && total > 0 ? extent / total : 1;
-        firstSize_ = std::clamp(
+        const float extent = Extent();
+        firstSize_ = ClampFirstPaneSize(
             trailing_ ? extent - (adjusted_ ? trailingSize_ : std::min(trailingSize_, extent * trailingLimit_))
                       : extent * ratio_,
-            firstMinimum_ * factor, std::max(firstMinimum_ * factor, extent - secondMinimum_ * factor));
+            extent);
         const float divider = std::min(dividerSize_, horizontal ? b.width : b.height);
         const auto rect = [&](float start, float length)
         { return horizontal ? Rect{b.x + start, b.y, length, b.height} : Rect{b.x, b.y + start, b.width, length}; };
@@ -415,9 +421,7 @@ namespace LWSUI
         const float extent = Extent();
         if (extent <= 0)
             return;
-        const float total = firstMinimum_ + secondMinimum_, factor = total > extent && total > 0 ? extent / total : 1;
-        const float first = std::clamp(startFirst_ + delta, firstMinimum_ * factor,
-                                       std::max(firstMinimum_ * factor, extent - secondMinimum_ * factor));
+        const float first = ClampFirstPaneSize(startFirst_ + delta, extent);
         ratio_ = first / extent;
         trailingSize_ = extent - first;
         adjusted_ = true;

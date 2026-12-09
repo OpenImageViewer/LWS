@@ -125,6 +125,8 @@ namespace LWSUI
         bool visible = true, editable = true, sortable = true, reorderable = true, resizable = true;
         Alignment alignment = Alignment::Start;
         std::optional<LLUtils::Color> headerBackground, headerForeground;
+        // Query callbacks must not depend on call count: sizing may stop at maximumWidth,
+        // and sorting snapshots values once per row.
         std::function<std::string(const GridValue&)> format;
         std::function<int(const GridValue&, const GridValue&)> compare;
         std::function<void(Canvas&, const GridCellPresentation&)> render;
@@ -195,6 +197,7 @@ namespace LWSUI
         const std::vector<GridColumn>& Columns() const;
         void SetOptions(GridOptions);
         const GridOptions& Options() const;
+        // Color-only updates repaint; use AutoSizeColumn to refresh externally changed formatter output.
         void SetAppearance(GridAppearance);
         const GridAppearance& Appearance() const;
         bool SetColumnVisible(const GridColumnId&, bool);

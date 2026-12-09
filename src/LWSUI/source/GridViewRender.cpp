@@ -19,7 +19,7 @@ namespace LWSUI
         };
         float width = measure(column.header, HeaderFont()) +
                       2 * appearance.headerPadding + 18;
-        for (size_t i = 0; i < model->RowCount(); ++i)
+        for (size_t i = 0; i < model->RowCount() && width < column.maximumWidth; ++i)
             width = std::max(width, measure(internal::GridText(column, *definition,
                                                                model->Value({model->RowId(i), column.id})),
                                             owner.Font()) +
@@ -173,16 +173,14 @@ namespace LWSUI
             impl_->layout.Build(b, impl_->columns, impl_->options, impl_->model ? impl_->model->RowCount() : 0, bar,
                                 adjusted.width, adjusted.height, numberWidth);
         }
-        impl_->vertical->SetInwardDistance(impl_->options.inwardDistance);
-        impl_->vertical->SetResolutionFraction(impl_->options.resolutionFraction);
-        impl_->vertical->SetOutwardAcceleration(impl_->options.outwardAcceleration);
-        impl_->vertical->SetMaximumScrollSpeed(impl_->options.maximumScrollSpeed);
-        impl_->vertical->SetOutwardDistance(impl_->options.outwardDistance);
-        impl_->horizontal->SetInwardDistance(impl_->options.inwardDistance);
-        impl_->horizontal->SetResolutionFraction(impl_->options.resolutionFraction);
-        impl_->horizontal->SetOutwardAcceleration(impl_->options.outwardAcceleration);
-        impl_->horizontal->SetMaximumScrollSpeed(impl_->options.maximumScrollSpeed);
-        impl_->horizontal->SetOutwardDistance(impl_->options.outwardDistance);
+        for (auto* scrollBar : {impl_->vertical, impl_->horizontal})
+        {
+            scrollBar->SetInwardDistance(impl_->options.inwardDistance);
+            scrollBar->SetResolutionFraction(impl_->options.resolutionFraction);
+            scrollBar->SetOutwardAcceleration(impl_->options.outwardAcceleration);
+            scrollBar->SetMaximumScrollSpeed(impl_->options.maximumScrollSpeed);
+            scrollBar->SetOutwardDistance(impl_->options.outwardDistance);
+        }
         impl_->vertical->SetDynamicResolution(impl_->options.dynamicResolution);
         impl_->horizontal->SetDynamicResolution(impl_->options.dynamicResolution);
         impl_->vertical->ConfigureResolution(b, impl_->layout.VerticalLimit(), impl_->options.rowHeight, impl_->options.centerResolution);
@@ -299,7 +297,8 @@ namespace LWSUI
                 const auto value = impl_->drag == Impl::Drag::Value && impl_->valueCell == cell
                                        ? impl_->valueDraft
                                        : impl_->model->Value(cell);
-                const auto text = internal::GridText(column, *definition, value);
+                const auto text = column.render || definition->type != GridValueType::Boolean
+                                      ? internal::GridText(column, *definition, value) : std::string{};
                 Canvas::ClipScope cellClip(canvas, bounds.x, bounds.y, bounds.width, bounds.height);
                 if (column.render)
                     column.render(canvas, {cell, value, bounds, text, selected, hovered, current});

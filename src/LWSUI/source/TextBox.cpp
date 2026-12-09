@@ -144,22 +144,20 @@ namespace LWSUI
     {
       public:
 
-        TextBoxAutocompletePopup(const std::vector<TextBoxSuggestion>& suggestions, size_t selected,
+        TextBoxAutocompletePopup(const std::vector<TextBoxSuggestion>& suggestions,
                                  Theme popupStyle,
                                  std::function<void(size_t)> accept)
-            : selected_(selected), accept_(std::move(accept))
+            : accept_(std::move(accept))
         {
             SetStyle(std::move(popupStyle));
-            rowHasDetails_.reserve(suggestions.size());
             rowOffsets_.reserve(suggestions.size() + 1);
             rowOffsets_.push_back(0.f);
             auto list = std::make_unique<StackPanel>();
             list->spacing = 0;
             for (size_t i = 0; i < suggestions.size(); ++i)
             {
-                rowHasDetails_.push_back(!suggestions[i].detail.empty());
                 rowOffsets_.push_back(rowOffsets_.back() + AutocompleteRowHeight(
-                    rowHasDetails_.back(), Font().size, Style().menuRowHeight, Style().menuPadding));
+                    !suggestions[i].detail.empty(), Font().size, Style().menuRowHeight, Style().menuPadding));
                 auto button = std::make_unique<AutocompleteOptionButton>(suggestions[i], i == 0, i == selected_,
                     [this, i] { selected_ = i; accept_(i); });
                 buttons_.push_back(button.get());
@@ -168,6 +166,7 @@ namespace LWSUI
             SetContent(std::move(list));
             overlayScrollBar = true;
         }
+        float ContentHeight() const { return rowOffsets_.back(); }
         size_t Selection() const { return selected_; }
         size_t Count() const { return buttons_.size(); }
         void SetSelection(size_t selection)
@@ -187,7 +186,6 @@ namespace LWSUI
 
         size_t selected_{};
         std::function<void(size_t)> accept_;
-        std::vector<bool> rowHasDetails_;
         std::vector<float> rowOffsets_;
         std::vector<AutocompleteOptionButton*> buttons_;
     };
@@ -224,12 +222,21 @@ namespace LWSUI
         if (cut)
             Replace({}, TextEditOrigin::Cut, first, std::max(caret_, anchor_), true);
         else
+            WriteSelection(first, std::max(caret_, anchor_));
+    }
+    bool TextBox::WriteSelection(size_t first, size_t last)
+    {
+        if (!Host())
+            return false;
+        auto selection = std::string_view(text_).substr(first, last - first);
+        std::string stripped;
+        if (mask_)
         {
-            auto selected = text_.substr(first, std::max(caret_, anchor_) - first);
-            if (mask_)
-                mask_->RemovePrompts(selected, first);
-            LWS::SetClipboardText(Host()->Window(), selected);
+            stripped = selection;
+            mask_->RemovePrompts(stripped, first);
+            selection = stripped;
         }
+        return LWS::SetClipboardText(Host()->Window(), selection) == LWS::ClipboardResult::Success;
     }
     void TextBox::Paste()
     {
@@ -350,6 +357,10 @@ namespace LWSUI
                 return;
             value = std::move(*formatted);
         }
+        AssignDisplay(std::move(value), explicitProfile);
+    }
+    void TextBox::AssignDisplay(std::string value, bool explicitProfile)
+    {
         ++pasteGeneration_;
         StopSelecting();
         text_ = committed_ = mode_ == TextBoxMode::Multiline ? MultilineText(value) : std::move(value);
@@ -541,9 +552,20 @@ namespace LWSUI
         auto formatted = parsed->Format(Text());
         if (!formatted)
             return std::unexpected(formatted.error());
+        const auto* initialProfile = parsed->Profile(Text());
+        const auto* displayProfile = parsed->Profile(formatted->display);
+        const bool provisional = parsed->Provisional(formatted->display);
         mask_.reset();
         dynamicMask_ = std::move(*parsed);
-        SetText(std::move(formatted->display));
+        // Generated separators or uppercasing can make a longer prefix match the display.
+        if (!provisional && initialProfile != displayProfile)
+            SetText(std::move(formatted->display));
+        else
+        {
+            const bool explicitProfile = !provisional && displayProfile &&
+                (!displayProfile->prefix.empty() || formatted->display.find(displayProfile->separator) != std::string::npos);
+            AssignDisplay(std::move(formatted->display), explicitProfile);
+        }
         return {};
     }
     void TextBox::RefreshValue()
@@ -645,23 +667,24 @@ namespace LWSUI
         const auto bounds = Bounds();
         const auto client = Host()->Window().GetClientAreaMetrics().logical;
         const float availableHeight = std::max(0.f, static_cast<float>(client.y) - bounds.y - bounds.height);
-        float desiredHeight = 0.f;
-        const auto& popupStyle = Host()->PopupStyle();
-        for (const auto& suggestion : autocompleteSuggestions_)
-            desiredHeight += AutocompleteRowHeight(!suggestion.detail.empty(), popupStyle.font.size,
-                popupStyle.menuRowHeight, popupStyle.menuPadding);
-        const float height = std::min(availableHeight, desiredHeight);
+        if (availableHeight <= 0.f)
+        {
+            if (autocompletePopup_) CloseAutocomplete();
+            autocompleteCompletion_ = std::move(completion);
+            return;
+        }
+        auto popup = std::make_unique<TextBoxAutocompletePopup>(autocompleteSuggestions_, Host()->PopupStyle(),
+            [handle = Handle()](size_t index)
+            {
+                if (auto* owner = static_cast<TextBox*>(handle.Get())) owner->AcceptAutocomplete(index);
+            });
+        const float height = std::min(availableHeight, popup->ContentHeight());
         if (height <= 0.f)
         {
             if (autocompletePopup_) CloseAutocomplete();
             autocompleteCompletion_ = std::move(completion);
             return;
         }
-        auto popup = std::make_unique<TextBoxAutocompletePopup>(autocompleteSuggestions_, 0, popupStyle,
-            [handle = Handle()](size_t index)
-            {
-                if (auto* owner = static_cast<TextBox*>(handle.Get())) owner->AcceptAutocomplete(index);
-            });
         auto* raw = popup.get();
         const auto handle = Handle();
         PopupOptions options;
@@ -731,14 +754,8 @@ namespace LWSUI
             if (!accepted)
                 return Reject(accepted.error());
         }
-        if (cut)
-        {
-            auto selected = text_.substr(first, last - first);
-            if (mask_)
-                mask_->RemovePrompts(selected, first);
-            if (!Host() || LWS::SetClipboardText(Host()->Window(), selected) != LWS::ClipboardResult::Success)
-                return false;
-        }
+        if (cut && !WriteSelection(first, last))
+            return false;
         if (!editing_)
         {
             committed_ = text_;

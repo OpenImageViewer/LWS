@@ -312,6 +312,8 @@ namespace LWSUI
         float ClearButtonWidth() const;
         void SelectAll();
         void Copy(bool cut);
+        bool WriteSelection(size_t first, size_t last);
+        void AssignDisplay(std::string value, bool explicitProfile);
         void Paste();
         std::vector<ContextMenuItem> TextMenu(const ContextMenuRequest&);
         void UpdateGeometry(bool reveal = false);

@@ -44,10 +44,6 @@ namespace LWSUI::internal
                 return std::unexpected("Placeholder pattern must match the mask length");
             return mask;
         }
-        bool Accept(size_t i, char c) const
-        {
-            return AcceptSlot(slots[i], c);
-        }
         static bool AcceptSlot(char slot, char c)
         {
             const bool digit = c >= '0' && c <= '9';
@@ -107,7 +103,7 @@ namespace LWSUI::internal
                     continue;
                 }
                 at = Next(at);
-                if (at == slots.size() || !Accept(at, c))
+                if (at == slots.size() || !AcceptSlot(slots[at], c))
                     return std::unexpected("Input does not match the mask");
                 display[at++] = c;
             }
