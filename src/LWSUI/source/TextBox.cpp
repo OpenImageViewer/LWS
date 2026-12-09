@@ -6,7 +6,14 @@
 #include <LWS/Timer.hpp>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace LWSUI
 {
@@ -30,13 +37,160 @@ namespace LWSUI
             }
             return result;
         }
+        float AutocompleteRowHeight(bool hasDetail, float fontSize,
+                                    float menuRowHeight, float menuPadding)
+        {
+            return std::max(menuRowHeight,
+                fontSize * (hasDetail ? 2.2f : 1.4f) + 2 * menuPadding);
+        }
+        bool StartsWithAutocompletePrefix(std::string_view value, std::string_view prefix)
+        {
+            if (prefix.empty()) return true;
+#ifdef _WIN32
+            const auto to_wide = [](std::string_view text) {
+                std::wstring result;
+                if (text.empty() || text.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+                    return result;
+                const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                    text.data(), static_cast<int>(text.size()), nullptr, 0);
+                if (size <= 0) return result;
+                result.resize(static_cast<size_t>(size));
+                if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                        static_cast<int>(text.size()), result.data(), size))
+                    result.clear();
+                return result;
+            };
+            const auto wide_value = to_wide(value);
+            const auto wide_prefix = to_wide(prefix);
+            return !wide_prefix.empty() && wide_value.size() >= wide_prefix.size() &&
+                   CompareStringOrdinal(wide_value.data(), static_cast<int>(wide_prefix.size()),
+                       wide_prefix.data(), static_cast<int>(wide_prefix.size()), TRUE) == CSTR_EQUAL;
+#else
+            if (value.size() < prefix.size()) return false;
+            return std::equal(prefix.begin(), prefix.end(), value.begin(), [](char left, char right) {
+                const auto fold = [](unsigned char c) {
+                    return c >= 'A' && c <= 'Z' ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
+                };
+                return fold(static_cast<unsigned char>(left)) == fold(static_cast<unsigned char>(right));
+            });
+#endif
+        }
         class TextScrollBar final : public ScrollBar
         {
           public:
 
             bool Focusable() const override { return false; }
         };
+        class AutocompleteOptionButton final : public Button
+        {
+          public:
+
+            AutocompleteOptionButton(TextBoxSuggestion suggestion, bool recommended, bool selected,
+                                     std::function<void()> activate)
+                : Button(std::move(suggestion.value)), detail_(std::move(suggestion.detail)),
+                  recommended_(recommended), selected_(selected), activate_(std::move(activate))
+            {
+                flat = true;
+            }
+            void SetSelected(bool selected)
+            {
+                if (selected_ == selected) return;
+                selected_ = selected;
+                Invalidate();
+            }
+
+          protected:
+
+            Size OnMeasure(Size available) override
+            {
+                return {available.width, AutocompleteRowHeight(!detail_.empty(), Font().size,
+                    Style().menuRowHeight, Style().menuPadding)};
+            }
+            void OnRender(Canvas& canvas) override
+            {
+                const auto bounds = Bounds();
+                const float padding = Style().menuPadding;
+                canvas.Fill(bounds.x, bounds.y, bounds.width, bounds.height,
+                            selected_ || Hovered() ? Style().selectedOption : Style().popupSurface);
+                if (recommended_)
+                    canvas.Fill(bounds.x, bounds.y, Style().focusWidth, bounds.height, Style().accent);
+                const float left = bounds.x + padding + (recommended_ ? Style().focusWidth : 0.f);
+                const float width = std::max(0.f, bounds.width - 2 * padding - (recommended_ ? Style().focusWidth : 0.f));
+                const float textHeight = std::max(1.f, Font().size * 1.4f);
+                const float textY = detail_.empty()
+                    ? bounds.y + std::max(padding, (bounds.height - textHeight) / 2.f)
+                    : bounds.y + padding;
+                canvas.Text(text_, left, textY, width,
+                            std::max(1.f, detail_.empty() ? bounds.height - 2 * padding
+                                                         : bounds.height / 2.f), Foreground(), Font());
+                if (!detail_.empty())
+                {
+                    auto detailFont = Font();
+                    detailFont.size *= .78f;
+                    canvas.Text(detail_, left, bounds.y + bounds.height - detailFont.size - padding, width,
+                                detailFont.size + padding, Style().muted, detailFont);
+                }
+            }
+            void Activate() override { activate_(); }
+
+          private:
+
+            std::string detail_;
+            bool recommended_{}, selected_{};
+            std::function<void()> activate_;
+        };
     }  // namespace
+    class TextBoxAutocompletePopup final : public ScrollView
+    {
+      public:
+
+        TextBoxAutocompletePopup(const std::vector<TextBoxSuggestion>& suggestions, size_t selected,
+                                 Theme popupStyle,
+                                 std::function<void(size_t)> accept)
+            : selected_(selected), accept_(std::move(accept))
+        {
+            SetStyle(std::move(popupStyle));
+            rowHasDetails_.reserve(suggestions.size());
+            rowOffsets_.reserve(suggestions.size() + 1);
+            rowOffsets_.push_back(0.f);
+            auto list = std::make_unique<StackPanel>();
+            list->spacing = 0;
+            for (size_t i = 0; i < suggestions.size(); ++i)
+            {
+                rowHasDetails_.push_back(!suggestions[i].detail.empty());
+                rowOffsets_.push_back(rowOffsets_.back() + AutocompleteRowHeight(
+                    rowHasDetails_.back(), Font().size, Style().menuRowHeight, Style().menuPadding));
+                auto button = std::make_unique<AutocompleteOptionButton>(suggestions[i], i == 0, i == selected_,
+                    [this, i] { selected_ = i; accept_(i); });
+                buttons_.push_back(button.get());
+                list->Add(std::move(button));
+            }
+            SetContent(std::move(list));
+            overlayScrollBar = true;
+        }
+        size_t Selection() const { return selected_; }
+        size_t Count() const { return buttons_.size(); }
+        void SetSelection(size_t selection)
+        {
+            if (buttons_.empty()) return;
+            const size_t previous = selected_;
+            selected_ = selection % buttons_.size();
+            if (previous != selected_)
+            {
+                buttons_[previous]->SetSelected(false);
+                buttons_[selected_]->SetSelected(true);
+            }
+            SetOffset(rowOffsets_[selected_]);
+        }
+
+      private:
+
+        size_t selected_{};
+        std::function<void(size_t)> accept_;
+        std::vector<bool> rowHasDetails_;
+        std::vector<float> rowOffsets_;
+        std::vector<AutocompleteOptionButton*> buttons_;
+    };
     TextBox::TextBox(std::string value, TextBoxMode mode)
         : mode_(mode), text_(mode == TextBoxMode::Multiline ? MultilineText(value) : std::move(value)),
           committed_(text_)
@@ -132,6 +286,13 @@ namespace LWSUI
     {
         return Replace(std::move(value), TextEditOrigin::Typing, 0, text_.size());
     }
+    void TextBox::SetAutocompleteProvider(
+        std::function<std::vector<TextBoxSuggestion>(std::string_view)> provider)
+    {
+        autocompleteProvider_ = std::move(provider);
+        UpdateAutocomplete();
+    }
+    void TextBox::RefreshAutocomplete() { UpdateAutocomplete(); }
     void TextBox::SetClearButtonEnabled(bool enabled)
     {
         if (enabled && mode_ != TextBoxMode::SingleLine)
@@ -206,6 +367,7 @@ namespace LWSUI
         geometryDirty_ = true;
         UpdateGeometry(true);
         Invalidate(sizeToContent);
+        UpdateAutocomplete();
     }
     void TextBox::UpdateGeometry(bool reveal)
     {
@@ -427,7 +589,102 @@ namespace LWSUI
         OnInputRejected.Raise(inputError_);
         return false;
     }
-    bool TextBox::Replace(std::string text, TextEditOrigin origin, size_t first, size_t last, bool cut)
+    void TextBox::CloseAutocomplete()
+    {
+        autocompleteCompletion_.clear();
+        if (autocompletePopup_ && Host() && Host()->HasPopupWithin(*this))
+            Host()->ClosePopup(EditPhase::Cancel);
+        autocompletePopup_ = nullptr;
+        Invalidate();
+    }
+    void TextBox::AcceptAutocomplete(size_t index)
+    {
+        if (index >= autocompleteSuggestions_.size()) return;
+        auto value = autocompleteSuggestions_[index].value;
+        CloseAutocomplete();
+        autocompleteSuggestions_.clear();
+        (void)Replace(std::move(value), TextEditOrigin::Typing, 0, text_.size(), false, false);
+    }
+    void TextBox::MoveAutocompleteSelection(int direction)
+    {
+        if (!autocompletePopup_ || !autocompletePopup_->Count()) return;
+        const auto count = static_cast<int>(autocompletePopup_->Count());
+        const auto current = static_cast<int>(autocompletePopup_->Selection());
+        const auto selection = static_cast<size_t>((current + direction + count) % count);
+        autocompletePopup_->SetSelection(selection);
+    }
+    void TextBox::UpdateAutocomplete()
+    {
+        if (mode_ != TextBoxMode::SingleLine || mask_ || dynamicMask_ || readOnly_ || !autocompleteProvider_ ||
+            Text().empty() || caret_ != text_.size() || anchor_ != caret_)
+        {
+            if (autocompletePopup_) CloseAutocomplete();
+            else autocompleteCompletion_.clear();
+            autocompleteSuggestions_.clear();
+            return;
+        }
+        autocompleteSuggestions_ = autocompleteProvider_(Text());
+        std::erase_if(autocompleteSuggestions_, [](const TextBoxSuggestion& suggestion)
+                      { return suggestion.value.empty(); });
+        autocompleteCompletion_.clear();
+        if (autocompleteSuggestions_.empty())
+        {
+            if (autocompletePopup_) CloseAutocomplete();
+            return;
+        }
+        std::string completion;
+        if (autocompleteSuggestions_.front().value.size() > text_.size() &&
+            StartsWithAutocompletePrefix(autocompleteSuggestions_.front().value, text_))
+            completion = autocompleteSuggestions_.front().value;
+        if (!Host() || !Host()->IsFocused(*this))
+        {
+            autocompleteCompletion_ = std::move(completion);
+            Invalidate();
+            return;
+        }
+        const auto bounds = Bounds();
+        const auto client = Host()->Window().GetClientAreaMetrics().logical;
+        const float availableHeight = std::max(0.f, static_cast<float>(client.y) - bounds.y - bounds.height);
+        float desiredHeight = 0.f;
+        const auto& popupStyle = Host()->PopupStyle();
+        for (const auto& suggestion : autocompleteSuggestions_)
+            desiredHeight += AutocompleteRowHeight(!suggestion.detail.empty(), popupStyle.font.size,
+                popupStyle.menuRowHeight, popupStyle.menuPadding);
+        const float height = std::min(availableHeight, desiredHeight);
+        if (height <= 0.f)
+        {
+            if (autocompletePopup_) CloseAutocomplete();
+            autocompleteCompletion_ = std::move(completion);
+            return;
+        }
+        auto popup = std::make_unique<TextBoxAutocompletePopup>(autocompleteSuggestions_, 0, popupStyle,
+            [handle = Handle()](size_t index)
+            {
+                if (auto* owner = static_cast<TextBox*>(handle.Get())) owner->AcceptAutocomplete(index);
+            });
+        auto* raw = popup.get();
+        const auto handle = Handle();
+        PopupOptions options;
+        options.allowOutsideInput = true;
+        options.closeOnFocusLoss = true;
+        if (Host()->OpenPopup(*this, std::move(popup),
+                              {bounds.x, bounds.y + bounds.height, bounds.width, height},
+                              [handle, raw](EditPhase)
+                              {
+                                  if (auto* owner = static_cast<TextBox*>(handle.Get());
+                                      owner && owner->autocompletePopup_ == raw)
+                                  {
+                                      owner->autocompletePopup_ = nullptr;
+                                      owner->autocompleteCompletion_.clear();
+                                      owner->Invalidate();
+                                  }
+                              }, false, options))
+            autocompletePopup_ = raw;
+        autocompleteCompletion_ = std::move(completion);
+        Invalidate();
+    }
+    bool TextBox::Replace(std::string text, TextEditOrigin origin, size_t first, size_t last, bool cut,
+                          bool refreshAutocomplete)
     {
         if (readOnly_)
             return false;
@@ -502,6 +759,7 @@ namespace LWSUI
         UpdateGeometry(true);
         caretScrollPending_ = sizeToContent;
         OnEdit.Raise(Text(), EditPhase::Preview);
+        if (refreshAutocomplete) UpdateAutocomplete();
         Invalidate(sizeToContent);
         return true;
     }
@@ -601,8 +859,21 @@ namespace LWSUI
                 c.Text(placeholder_, b.x + p, b.y + p, textWidth, b.height - 2 * p, Style().muted, Font());
             c.Text(text_, b.x + p - scroll_, b.y + p, textWidth + scroll_, b.height - 2 * p, Foreground(), Font(),
                    false, spans);
+            float caretX = b.x + p + caretX_ - scroll_;
+            if (focused && !autocompleteCompletion_.empty() && autocompleteCompletion_.size() >= text_.size())
+            {
+                const auto suffix = std::string_view(autocompleteCompletion_).substr(text_.size());
+                if (!suffix.empty())
+                {
+                    const float width = Host()->MeasureText(suffix, 100000.f, false, Font()).width;
+                    c.Fill(caretX, b.y + p, width, b.height - 2 * p, Style().selection);
+                    c.Text(suffix, caretX, b.y + p, width, b.height - 2 * p,
+                           Style().selectionForeground, Font());
+                    caretX += width;
+                }
+            }
             if (focused)
-                c.Fill(b.x + p + caretX_ - scroll_, b.y + p, Style().borderWidth, b.height - 2 * p, Style().accent);
+                c.Fill(caretX, b.y + p, Style().borderWidth, b.height - 2 * p, Style().accent);
         }
         if (clearButton_ && clearButton_->Visible())
             clearButton_->Render(c);
@@ -621,6 +892,38 @@ namespace LWSUI
     {
         UpdateGeometry();
         using K = LWS::KeyCode;
+        if (e.kind == InputKind::Focus)
+            UpdateAutocomplete();
+        if (e.kind == InputKind::KeyDown && e.key == K::Right && !autocompleteCompletion_.empty())
+        {
+            AcceptAutocomplete(0);
+            return true;
+        }
+        if (e.kind == InputKind::KeyDown && autocompletePopup_)
+        {
+            if (e.key == K::Down)
+            {
+                MoveAutocompleteSelection(1);
+                return true;
+            }
+            if (e.key == K::Up)
+            {
+                MoveAutocompleteSelection(-1);
+                return true;
+            }
+            if (e.key == K::Enter)
+            {
+                AcceptAutocomplete(autocompletePopup_->Selection());
+                return true;
+            }
+            if (e.key != K::Escape)
+                CloseAutocomplete();
+        }
+        else if (e.kind == InputKind::KeyDown && e.key == K::Escape && !autocompleteCompletion_.empty())
+        {
+            CloseAutocomplete();
+            return true;
+        }
         if (readOnly_ && (e.kind == InputKind::Text ||
                           (e.kind == InputKind::KeyDown &&
                            (e.key == K::Backspace || e.key == K::Delete ||
@@ -643,6 +946,7 @@ namespace LWSUI
             SetCaret(Position(e.x, e.y), e.shift);
             selecting_ = true;
             Capture();
+            UpdateAutocomplete();
             return true;
         }
         if (e.kind == InputKind::Move && selecting_)

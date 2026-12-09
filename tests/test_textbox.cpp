@@ -77,6 +77,59 @@ namespace
     }
 }  // namespace
 
+TEST_CASE("Single-line TextBox autocomplete keeps its prefix and accepts temporary completion",
+          "[ui][text][autocomplete]")
+{
+    TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
+    env.text->SetAutocompleteProvider([](std::string_view prefix)
+    {
+        if (prefix == "hel")
+            return std::vector<TextBoxSuggestion>{{"hello", "Last used today"}, {"help", "Last used yesterday"}};
+        return std::vector<TextBoxSuggestion>{};
+    });
+    env.Type("hel");
+    CHECK(env.text->Text() == "hel");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Down));
+    REQUIRE(env.Key(K::Enter));
+    CHECK(env.text->Text() == "help");
+    CHECK_FALSE(env.host->HasPopup());
+
+    env.text->SetText("hel");
+    env.host->Focus(env.text);
+    env.text->RefreshAutocomplete();
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Right));
+    CHECK(env.text->Text() == "hello");
+    CHECK_FALSE(env.host->HasPopup());
+}
+
+TEST_CASE("Single-line TextBox autocomplete follows platform case-insensitive rules",
+          "[ui][text][autocomplete]")
+{
+    TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
+    env.text->SetAutocompleteProvider([](std::string_view prefix)
+    {
+        if (prefix == "a") return std::vector<TextBoxSuggestion>{{"ABC", {}}};
+        return std::vector<TextBoxSuggestion>{{"\xc3\x84" "bc", {}}};
+    });
+    env.Type("a");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Right));
+    CHECK(env.text->Text() == "ABC");
+
+    env.text->SetText("\xc3\xa4");
+    env.host->Focus(env.text);
+    env.text->RefreshAutocomplete();
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Right));
+#ifdef _WIN32
+    CHECK(env.text->Text() == "\xc3\x84" "bc");
+#else
+    CHECK(env.text->Text() == "\xc3\xa4");
+#endif
+}
+
 TEST_CASE("Wrapped text geometry preserves UTF-8 lines and caret affinity", "[ui][text][layout]")
 {
     Canvas canvas;

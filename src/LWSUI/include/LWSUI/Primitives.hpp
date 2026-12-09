@@ -5,7 +5,10 @@
 #include <LWSUI/internal/DynamicMask.hpp>
 #include <cstdint>
 #include <chrono>
+#include <functional>
+#include <string_view>
 #include <utility>
+#include <vector>
 namespace LWS
 {
     class HighPrecisionTimer;
@@ -191,6 +194,12 @@ namespace LWSUI
     };
     class ScrollBar;
     class ScrollView;
+    class TextBoxAutocompletePopup;
+    struct TextBoxSuggestion
+    {
+        std::string value;
+        std::string detail;
+    };
     class TextBox : public Container
     {
       public:
@@ -207,6 +216,10 @@ namespace LWSUI
         void SetVisibleLines(unsigned lines);
         void SetText(std::string value);
         bool EditText(std::string value);
+        // The provider returns suggestions in display priority order; an empty provider disables autocomplete.
+        void SetAutocompleteProvider(
+            std::function<std::vector<TextBoxSuggestion>(std::string_view)> provider);
+        void RefreshAutocomplete();
         // Enables a trailing clear button for single-line fields; throws for multiline fields.
         void SetClearButtonEnabled(bool enabled);
         void SetDoubleClickAction(std::function<bool()> action) { doubleClickAction_ = std::move(action); }
@@ -294,6 +307,7 @@ namespace LWSUI
         using Container::Clear;
         using Container::Emplace;
         using Container::Remove;
+        friend class TextBoxAutocompletePopup;
         void UpdateClearButton();
         float ClearButtonWidth() const;
         void SelectAll();
@@ -310,8 +324,12 @@ namespace LWSUI
         void StopSelecting();
         void SelectPointer(float x, float y);
         bool Replace(std::string text, TextEditOrigin origin = TextEditOrigin::Typing, size_t first = std::string::npos,
-                     size_t last = std::string::npos, bool cut = false);
+                     size_t last = std::string::npos, bool cut = false, bool refreshAutocomplete = true);
         void RefreshValue();
+        void UpdateAutocomplete();
+        void CloseAutocomplete();
+        void AcceptAutocomplete(size_t index);
+        void MoveAutocompleteSelection(int direction);
         bool Reject(std::string message);
         const TextBoxMode mode_;
         unsigned visibleLines_ = 4;
@@ -328,6 +346,10 @@ namespace LWSUI
         std::string text_, committed_, validation_, placeholder_, value_, inputError_;
         InputFilter filter_;
         std::function<bool()> doubleClickAction_;
+        std::function<std::vector<TextBoxSuggestion>(std::string_view)> autocompleteProvider_;
+        std::vector<TextBoxSuggestion> autocompleteSuggestions_;
+        TextBoxAutocompletePopup* autocompletePopup_{};
+        std::string autocompleteCompletion_;
         std::optional<int> fontWeight_;
         float minimumFontSize_ = 0;
         mutable FontSpec inheritedFont_, effectiveFont_;
