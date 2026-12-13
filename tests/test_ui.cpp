@@ -310,7 +310,8 @@ TEST_CASE("Menu window buttons reserve space and defer cancellable close actions
     pump();
     REQUIRE(closed == 2);
     #ifndef LWS_HAS_WIN32_BACKEND
-    REQUIRE_FALSE(Access::WindowButtonEnabled(*bar, Action::Minimize));
+    // Wayland now permits the minimize control to request the platform state directly when no app callback is set.
+    REQUIRE(Access::WindowButtonEnabled(*bar, Action::Minimize));
     REQUIRE(env.host().Route({.kind = LWSUI::InputKind::Down, .x = minimize.x + 2, .y = minimize.y + 2}));
     REQUIRE(env.host().Route({.kind = LWSUI::InputKind::Up, .x = minimize.x + 2, .y = minimize.y + 2}));
     pump();
