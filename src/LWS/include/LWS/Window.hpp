@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace LWS::internal
 {
@@ -100,8 +101,9 @@ namespace LWS
         /// Does not issue a show-state request or override one made by a geometry listener.
         /// Requires a created window and at least one field. Supplied size must be positive.
         /// Explicit position on a Wayland top-level window returns NotSupported without resizing.
-        /// On a popup, position restates the popup anchor and size restates the popup size; a Wayland
-        /// popup returns NotSupported because the compositor owns popup geometry.
+        /// On a popup, position restates the popup anchor and size restates the popup size. Wayland
+        /// repositions a mapped popup when xdg-shell version 3 or newer is available; the compositor
+        /// resolves the resulting popup geometry.
         /// Win32 submits combined geometry in one native operation. Wayland child position
         /// and content may take effect on separate commits; completion is not synchronous.
         [[nodiscard]] Result RequestPlacement(const WindowPlacementRequest& request);
@@ -116,6 +118,9 @@ namespace LWS
         /// Supports managed and externally hosted children. A minimized window may be off screen.
         /// Wayland does not expose absolute screen bounds and returns NotSupported.
         [[nodiscard]] std::expected<Rect, Result> GetScreenBounds() const;
+        /// Returns the monitor most recently entered by this window's surface, falling back to the primary monitor
+        /// until the compositor reports an output association. Wayland cannot report absolute window bounds.
+        [[nodiscard]] std::expected<MonitorDesc, Result> GetCurrentMonitorInfo() const;
         /// Sets application resize limits for a created window. Dimensions must be nonnegative;
         /// each nonzero maximum must be at least its minimum. Zero means no application limit on that axis.
         [[nodiscard]] Result SetClientSizeLimits(ClientSizeLimits limits);
@@ -158,6 +163,8 @@ namespace LWS
         [[nodiscard]] bool IsConfigured() const;
 
         [[nodiscard]] Result RequestActivation();
+        // Shell integrations can provide an activation token for input that occurred outside this client.
+        [[nodiscard]] Result RequestActivation(std::string_view activationToken);
         [[nodiscard]] bool HasKeyboardFocus() const;
         [[nodiscard]] Result SetWindowStyles(WindowStyleFlags styles);
         [[nodiscard]] WindowStyleFlags GetWindowStyles() const;

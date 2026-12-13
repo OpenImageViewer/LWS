@@ -61,7 +61,7 @@ namespace LWS
         void releaseSnappingAttachments() override;
         void setWindowStyles(WindowStyle styles) override;
         WindowStyle getWindowStyles() const override;
-        void setForeground() override;
+        Result requestActivation() override;
         bool isInFocus() const override;
         void setAlwaysOnTop(bool onTop) override;
         bool getAlwaysOnTop() const override;

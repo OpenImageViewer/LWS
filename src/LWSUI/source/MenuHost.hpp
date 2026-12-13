@@ -85,12 +85,15 @@ namespace LWSUI::internal
         void CaptureLost();
         /// Popup-window listener hook; true = handled.
         bool OnLevelEvent(LWS::Window* window, const LWS::AnyEvent& event);
+        bool OpenContextMenu(Control& owner, std::vector<MenuItem> items, LWS::Point anchor);
         /// Updates popup hosts and reaps levels retired during input dispatch.
         void Update();
         void Close();
 
         bool Active() const { return active_; }
         bool HasLevels() const { return !levels_.empty(); }
+        bool HasContextMenu() const { return bool(contextMenuOwner_); }
+        bool OwnsContextMenu(const Control& owner) const { return contextMenuOwner_.Get() == &owner; }
         size_t LevelCount() const { return levels_.size(); }
         DropdownPanel* Panel(size_t level) const;
         LWS::Window* LevelWindow(size_t level) const;
@@ -136,8 +139,8 @@ namespace LWSUI::internal
         bool CanReuseWindows() const;
         Rect TopMenuAnchor(size_t barIndex) const;
         LWS::PopupGravity TopMenuGravity() const;
-        bool CreateLevel(size_t parentLevel, std::vector<MenuItem> items, LWS::Point anchor,
-                         LWS::PopupGravity gravity, bool first);
+        bool CreateLevel(size_t parentLevel, std::vector<MenuItem> items, LWS::Point anchor, LWS::PopupGravity gravity,
+                         bool first);
 
         static constexpr size_t NoLevel = static_cast<size_t>(-1);
         UIHost& host_;
@@ -147,6 +150,7 @@ namespace LWSUI::internal
         std::optional<std::pair<size_t, size_t>> pendingSubmenu_;
         int hot_ = -1;
         bool active_ = false, menuUsed_ = false;
+        ControlHandle contextMenuOwner_;
         bool openingDrag_ = false;
         bool pointerNavigation_ = false;
         Orientation orientationAtOpen_ = Orientation::Horizontal;

@@ -21,7 +21,8 @@ namespace LWS::internal
         WaylandCursorController();
         ~WaylandCursorController();
 
-        void apply(CursorShape shape, bool visible, wl_pointer* pointer, uint32_t enterSerial,
+        void apply(CursorShape shape, const Bitmap* bitmap, Point hotspot, bool visible, wl_pointer* pointer,
+                   uint32_t enterSerial,
                    wl_compositor* compositor, wl_shm* sharedMemory, int32_t scale,
                    wp_cursor_shape_manager_v1* cursorShapeManager);
         void reset();

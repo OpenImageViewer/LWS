@@ -5,13 +5,34 @@
     #include <LWS/Platform.hpp>
 
     #include <cstdint>
+    #include <optional>
     #include <vector>
 
     #include <wayland-client.h>
+    #include <xdg-output-client-protocol.h>
 
 namespace LWS::internal
 {
     class WaylandPlatformState;
+
+    struct WaylandOutputGeometry
+    {
+        Rect bounds;
+        ContentScale contentScale;
+    };
+
+    enum class WaylandOutputCompletion
+    {
+        Core,
+        Logical
+    };
+
+    [[nodiscard]] WaylandOutputGeometry CalculateWaylandOutputGeometry(Size pixelSize, int32_t scale, bool rotated,
+                                                                       Point position,
+                                                                       std::optional<Point> logicalPosition,
+                                                                       std::optional<Size> logicalSize);
+    [[nodiscard]] bool IsAuthoritativeWaylandOutputCompletion(bool hasLogicalOutput, uint32_t managerVersion,
+                                                              WaylandOutputCompletion completion) noexcept;
 
     class WaylandOutputManager
     {
@@ -19,6 +40,7 @@ namespace LWS::internal
 
         explicit WaylandOutputManager(WaylandPlatformState& platform) : fPlatform(platform) {}
 
+        void bindManager(wl_registry* registry, uint32_t name, uint32_t version);
         void bindOutput(wl_registry* registry, uint32_t name, uint32_t version);
         void removeGlobal(uint32_t name);
         [[nodiscard]] std::vector<MonitorDesc> monitors() const;
@@ -34,16 +56,15 @@ namespace LWS::internal
         {
             uint32_t registryName = 0;
             wl_output* object = nullptr;
+            zxdg_output_v1* logicalOutput = nullptr;
             MonitorDesc description;
             int32_t scale = 1;
-            void updateLogicalSize()
-            {
-                const Point origin = description.monitorRect.GetCorner(LLUtils::TopLeft);
-                description.monitorRect = {origin,
-                                           {origin.x + description.pixelSize.x / scale,
-                                            origin.y + description.pixelSize.y / scale}};
-                description.workRect = description.monitorRect;
-            }
+            Point position{};
+            std::optional<Point> logicalPosition;
+            std::optional<Size> logicalSize;
+            std::optional<MonitorDesc> publishedDescription;
+            bool rotated = false;
+            void updateBounds();
         };
 
         static void outputGeometry(void* data, wl_output* output, int32_t x, int32_t y, int32_t physicalWidth,
@@ -57,8 +78,13 @@ namespace LWS::internal
         static void outputDescription(void* data, wl_output* output, const char* description);
 
         [[nodiscard]] Output* findOutput(wl_output* output);
+        void bindLogicalOutput(Output& output);
+        void publishIfChanged(Output& output);
 
         WaylandPlatformState& fPlatform;
+        zxdg_output_manager_v1* fLogicalOutputManager = nullptr;
+        uint32_t fLogicalOutputManagerName = 0;
+        uint32_t fLogicalOutputManagerVersion = 0;
         std::vector<Output> fOutputs;
     };
 }  // namespace LWS::internal

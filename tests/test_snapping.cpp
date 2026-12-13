@@ -219,6 +219,32 @@ TEST_CASE("Directional snapping carries multiple followers and direct movement d
     REQUIRE(Rectangle(second).left == stationarySecond.left);
 }
 
+TEST_CASE("Restored attachments follow a leader through its native move loop", "[window][snapping][attachments]")
+{
+    SnapContext context;
+    LWS::Window leader(context.platform), follower(context.platform);
+    CreateSnapWindow(leader, Role::Leader, -19000, -19000);
+    CreateSnapWindow(follower, Role::Follower, -20000, -20000);
+
+    const auto leaderStart = Rectangle(leader);
+    Position(follower, leaderStart.right + 1, leaderStart.top + 30);
+    REQUIRE(follower.RestoreSnappingAttachment(leader) == LWS::Result::Success);
+    REQUIRE(follower.GetSnappingState().attachedToLeader);
+
+    const auto followerStart = Rectangle(follower);
+    SendMessageW(Native(leader), WM_ENTERSIZEMOVE, 0, 0);
+    RECT proposed = leaderStart;
+    OffsetRect(&proposed, 73, 51);
+    const auto moved = Moving(leader, proposed);
+    Position(leader, moved.left, moved.top);
+    SendMessageW(Native(leader), WM_EXITSIZEMOVE, 0, 0);
+
+    const auto followerMoved = Rectangle(follower);
+    REQUIRE(followerMoved.left == followerStart.left + moved.left - leaderStart.left);
+    REQUIRE(followerMoved.top == followerStart.top + moved.top - leaderStart.top);
+    REQUIRE(follower.GetSnappingState().attachedToLeader);
+}
+
 TEST_CASE("Either role can initiate an eligible leader and follower attachment", "[window][snapping][attachments]")
 {
     SnapContext context;
@@ -765,8 +791,8 @@ TEST_CASE("All LWS roles opt out of attracting windows when window snapping is d
     auto proposed = Rectangle(moving);
     OffsetRect(&proposed, rectangle.right + 1 - proposed.left, rectangle.top + 30 - proposed.top);
     SendMessageW(Native(moving), WM_ENTERSIZEMOVE, 0, 0);
-    for (const auto mode : {Mode::OtherWindows, Mode::Disabled, Mode::ScreenEdges, Mode::ScreenEdgesAndOtherWindows,
-                            Mode::Disabled})
+    for (const auto mode :
+         {Mode::OtherWindows, Mode::Disabled, Mode::ScreenEdges, Mode::ScreenEdgesAndOtherWindows, Mode::Disabled})
     {
         REQUIRE(target.SetSnappingMode(mode) == LWS::Result::Success);
         const auto result = Moving(moving, proposed);

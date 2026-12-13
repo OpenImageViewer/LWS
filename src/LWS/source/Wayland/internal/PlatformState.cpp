@@ -8,6 +8,7 @@
     #include <cerrno>
     #include <cstring>
     #include <cstdio>
+    #include <string>
     #include <poll.h>
     #include <sys/eventfd.h>
     #include <tuple>
@@ -18,9 +19,23 @@
 
 namespace LWS::internal
 {
+    #ifdef LWS_HAS_XDG_ACTIVATION
+    struct WaylandPlatformState::ActivationRequest
+    {
+        WaylandPlatformState& owner;
+        xdg_activation_token_v1* token{};
+        wl_surface* target{};
+    };
+    #endif
+
     WaylandPlatformState::WaylandPlatformState(PlatformContext& context)
         : fContext(context), fSeatController(*this), fDataDeviceController(*this), fOutputManager(*this)
     {
+    }
+
+    WaylandPlatformState::~WaylandPlatformState()
+    {
+        releaseObjects();
     }
 
     Result WaylandPlatformState::Initialize()
@@ -108,6 +123,10 @@ namespace LWS::internal
 
     bool WaylandPlatformState::Supports(PlatformFeature feature) const
     {
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        if (feature == PlatformFeature::ProgrammaticActivation)
+            return fActivationManager != nullptr;
+    #endif
         if (feature == PlatformFeature::ServerSideDecorations)
             return fDecorationManager != nullptr;
         if (feature == PlatformFeature::PointerLock)
@@ -124,13 +143,74 @@ namespace LWS::internal
         return feature == PlatformFeature::HostWindowFrame && fHasHostWindowFrame;
     }
 
+    Result WaylandPlatformState::requestActivation(wl_surface* target)
+    {
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        if (fActivationManager == nullptr)
+            return Result::NotSupported;
+        wl_seat* seat = fSeatController.seat();
+        const uint32_t serial = fSeatController.inputSerial();
+        wl_surface* source = fSeatController.inputSurface();
+        if (target == nullptr || findWindow(target) == nullptr || seat == nullptr || serial == 0 || source == nullptr ||
+            findWindow(source) == nullptr)
+            return Result::InvalidState;
+
+        xdg_activation_token_v1* token = xdg_activation_v1_get_activation_token(fActivationManager);
+        if (token == nullptr)
+            return Result::Failure;
+        auto request = std::make_unique<ActivationRequest>(ActivationRequest{*this, token, target});
+        ActivationRequest* requestData = request.get();
+        fActivationRequests.push_back(std::move(request));
+        static constexpr xdg_activation_token_v1_listener listener{.done = activationTokenDone};
+        xdg_activation_token_v1_add_listener(token, &listener, requestData);
+        xdg_activation_token_v1_set_serial(token, serial, seat);
+        xdg_activation_token_v1_set_surface(token, source);
+        xdg_activation_token_v1_commit(token);
+        return Result::Success;
+    #else
+        static_cast<void>(target);
+        return Result::NotSupported;
+    #endif
+    }
+
+    Result WaylandPlatformState::requestActivation(wl_surface* target, std::string_view activationToken)
+    {
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        if (fActivationManager == nullptr)
+            return Result::NotSupported;
+        if (activationToken.empty() || target == nullptr || findWindow(target) == nullptr)
+            return Result::InvalidArgument;
+        const std::string token(activationToken);
+        xdg_activation_v1_activate(fActivationManager, token.c_str(), target);
+        return Result::Success;
+    #else
+        static_cast<void>(target);
+        static_cast<void>(activationToken);
+        return Result::NotSupported;
+    #endif
+    }
+
+    #ifdef LWS_HAS_XDG_ACTIVATION
+    void WaylandPlatformState::activationTokenDone(void* data, xdg_activation_token_v1* token,
+                                                   const char* activationToken)
+    {
+        auto& request = *static_cast<ActivationRequest*>(data);
+        WaylandPlatformState& owner = request.owner;
+        if (request.target != nullptr && owner.fActivationManager != nullptr &&
+            owner.findWindow(request.target) != nullptr)
+            xdg_activation_v1_activate(owner.fActivationManager, activationToken, request.target);
+        xdg_activation_token_v1_destroy(token);
+        std::erase_if(owner.fActivationRequests, [&request](const auto& pending) { return pending.get() == &request; });
+    }
+    #endif
+
     bool WaylandPlatformState::IsKeyPressed(KeyCode key) const
     {
         return fSeatController.isKeyPressed(key);
     }
-    bool WaylandPlatformState::IsKeyToggled(KeyCode) const
+    bool WaylandPlatformState::IsKeyToggled(KeyCode key) const
     {
-        return false;
+        return fSeatController.isKeyToggled(key);
     }
     Point WaylandPlatformState::GetMousePosition() const
     {
@@ -153,7 +233,8 @@ namespace LWS::internal
         if (allowRefresh)
         {
             const auto result = RefreshMonitors();
-            if (result != Result::Success) return std::unexpected(result);
+            if (result != Result::Success)
+                return std::unexpected(result);
         }
         return fOutputManager.monitors();
     }
@@ -200,6 +281,11 @@ namespace LWS::internal
 
     void WaylandPlatformState::unregisterWindow(wl_surface* surface)
     {
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        for (auto& request : fActivationRequests)
+            if (request->target == surface)
+                request->target = nullptr;
+    #endif
         if (WindowBackendWayland* window = findWindow(surface); window != nullptr)
         {
             fSeatController.windowRemoved(*window);
@@ -220,9 +306,10 @@ namespace LWS::internal
         return registration != nullptr ? registration->window : nullptr;
     }
 
-    void WaylandPlatformState::applyCursor(WindowBackendWayland& window, CursorShape shape, bool visible)
+    void WaylandPlatformState::applyCursor(WindowBackendWayland& window, CursorShape shape, const Bitmap* bitmap,
+                                           Point hotspot, bool visible)
     {
-        fSeatController.applyCursor(window, shape, visible);
+        fSeatController.applyCursor(window, shape, bitmap, hotspot, visible);
     }
 
     void WaylandPlatformState::outputChanged(wl_output* output, bool removed)
@@ -236,7 +323,10 @@ namespace LWS::internal
         for (wl_surface* surface : surfaces)
         {
             if (WindowBackendWayland* window = findWindow(surface); window != nullptr)
+            {
                 window->handleOutputChange(output, removed);
+                window->handleMonitorConfigurationChanged();
+            }
         }
     }
 
@@ -286,6 +376,10 @@ namespace LWS::internal
             state.fFractionalScaleManager = static_cast<wp_fractional_scale_manager_v1*>(
                 wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1));
         }
+        else if (std::strcmp(interface, zxdg_output_manager_v1_interface.name) == 0)
+        {
+            state.fOutputManager.bindManager(registry, name, version);
+        }
         else if (std::strcmp(interface, wp_viewporter_interface.name) == 0)
         {
             state.fViewporter = static_cast<wp_viewporter*>(
@@ -318,6 +412,14 @@ namespace LWS::internal
             xdg_toplevel_icon_manager_v1_add_listener(state.fIconManager, &listener, &state);
         }
     #endif
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        else if (std::strcmp(interface, xdg_activation_v1_interface.name) == 0)
+        {
+            state.fActivationManager = static_cast<xdg_activation_v1*>(
+                wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1));
+            state.fActivationGlobalName = name;
+        }
+    #endif
         else if (std::strcmp(interface, "weston_rdprail_shell") == 0)
         {
             state.fHasHostWindowFrame = true;
@@ -343,6 +445,15 @@ namespace LWS::internal
     {
         auto& state = *static_cast<WaylandPlatformState*>(data);
         state.fOutputManager.removeGlobal(name);
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        if (name == state.fActivationGlobalName)
+        {
+            if (state.fActivationManager != nullptr)
+                xdg_activation_v1_destroy(state.fActivationManager);
+            state.fActivationManager = nullptr;
+            state.fActivationGlobalName = 0;
+        }
+    #endif
         const auto seat = std::ranges::find(state.fSeatGlobals, name, &SeatGlobal::name);
         if (seat == state.fSeatGlobals.end())
             return;
@@ -508,6 +619,15 @@ namespace LWS::internal
         fSeatController.reset();
         fOutputManager.reset();
         fWindows.clear();
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        for (const auto& request : fActivationRequests)
+            xdg_activation_token_v1_destroy(request->token);
+        fActivationRequests.clear();
+        if (fActivationManager != nullptr)
+            xdg_activation_v1_destroy(fActivationManager);
+        fActivationManager = nullptr;
+        fActivationGlobalName = 0;
+    #endif
     #ifdef LWS_HAS_CURSOR_SHAPE
         if (fCursorShapeManager)
             wp_cursor_shape_manager_v1_destroy(fCursorShapeManager);

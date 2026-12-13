@@ -441,6 +441,27 @@ TEST_CASE("Placement retains ordinary restored and maximized show states", "[win
     REQUIRE((IsZoomed(Hwnd(window)) != FALSE) == (state == LWS::WindowShowState::Maximized));
 }
 
+TEST_CASE("Placement requests update the normal rectangle while maximized", "[window][geometry][win32]")
+{
+    Context context;
+    LWS::Window window(context.value);
+    REQUIRE(
+        window.Create({.position = LWS::Point{120, 140},
+                       .clientSize = {500, 350},
+                       .styles = LWS::WindowStyleFlags(LWS::WindowStyle::Caption | LWS::WindowStyle::ResizableBorder |
+                                                       LWS::WindowStyle::MaximizeButton),
+                       .visible = true}) == LWS::Result::Success);
+    REQUIRE(window.RequestShowState(LWS::WindowShowState::Maximized) == LWS::Result::Success);
+    REQUIRE(IsZoomed(Hwnd(window)));
+
+    const LWS::Point restoredPosition{240, 260};
+    REQUIRE(window.RequestPlacement({.position = restoredPosition}) == LWS::Result::Success);
+    REQUIRE(window.RequestShowState(LWS::WindowShowState::Restored) == LWS::Result::Success);
+
+    CHECK(window.GetPlacement().position == restoredPosition);
+    CHECK(window.GetClientAreaMetrics().logical == LWS::LogicalSize{500, 350});
+}
+
 TEST_CASE("Show-state listeners observe the last published client metrics", "[window][metrics][win32]")
 {
     Context context;

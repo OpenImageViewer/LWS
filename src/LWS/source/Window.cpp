@@ -33,6 +33,14 @@ namespace
         return minimum.x >= 0 && minimum.y >= 0 && maximum.x >= 0 && maximum.y >= 0 &&
                (maximum.x == 0 || minimum.x <= maximum.x) && (maximum.y == 0 || minimum.y <= maximum.y);
     }
+
+    LWS::Result RequireFeature(const LWS::PlatformContext& platform, LWS::PlatformFeature feature)
+    {
+        const auto supported = platform.Supports(feature);
+        if (!supported.has_value())
+            return supported.error();
+        return *supported ? LWS::Result::Success : LWS::Result::NotSupported;
+    }
 }  // namespace
 
 namespace LWS
@@ -422,6 +430,13 @@ namespace LWS
         return metrics;
     }
 
+    std::expected<MonitorDesc, Result> Window::GetCurrentMonitorInfo() const
+    {
+        if (!IsCreated())
+            return std::unexpected(Result::InvalidState);
+        return platform_.GetMonitorInfo(impl_->backend->getCurrentMonitorHandle());
+    }
+
     Result Window::RequestPlacement(const WindowPlacementRequest& request)
     {
         if (!IsCreated())
@@ -431,10 +446,21 @@ namespace LWS
             return Result::InvalidArgument;
         const bool popup = impl_->config.popupPlacement.has_value();
         if (popup && platform_.GetBackendId() == BackendId::Wayland)
-            return Result::NotSupported;
-        if (!popup && request.position.has_value() && platform_.GetBackendId() == BackendId::Wayland &&
-            impl_->parent == nullptr)
-            return Result::NotSupported;
+        {
+            PopupPlacement placement = *impl_->config.popupPlacement;
+            if (request.position.has_value())
+                placement.anchor = *request.position;
+            if (request.clientSize.has_value())
+                placement.size = *request.clientSize;
+            if (const auto result = impl_->backend->repositionPopup(placement); result != Result::Success)
+                return result;
+            impl_->config.popupPlacement = placement;
+            return Result::Success;
+        }
+        if (!popup && request.position.has_value() && impl_->parent == nullptr)
+            if (const auto result = RequireFeature(platform_, PlatformFeature::AbsoluteWindowPosition);
+                result != Result::Success)
+                return result;
 
         if (request.position.has_value() && request.clientSize.has_value())
         {
@@ -535,9 +561,8 @@ namespace LWS
         }
         else
         {
-            const auto monitor = target == CenterTarget::CurrentMonitor
-                                     ? platform_.GetMonitorInfo(impl_->backend->getCurrentMonitorHandle())
-                                     : platform_.GetPrimaryMonitor();
+            const auto monitor = target == CenterTarget::CurrentMonitor ? GetCurrentMonitorInfo()
+                                                                        : platform_.GetPrimaryMonitor();
             if (!monitor.has_value())
                 return monitor.error();
             area = monitor->workRect;
@@ -565,6 +590,10 @@ namespace LWS
         const internal::WindowBackendAccess::DispatchScope dispatch(*this);
         if (!ValidSnappingMode(mode))
             return Result::InvalidArgument;
+        // Current Wayland limitation: xdg-shell does not report global toplevel positions or let
+        // clients reposition an independent toplevel, so LWS cannot keep a follower attached.
+        // TODO(wayland-snapping): When a standard or supported compositor API provides both,
+        // implement Wayland leader/follower tracking and add protocol regression coverage.
         if (mode != WindowSnappingMode::Disabled &&
             (platform_.GetBackendId() != BackendId::Win32 || impl_->parent != nullptr || impl_->externalChild))
             return Result::NotSupported;
@@ -643,8 +672,10 @@ namespace LWS
             return Result::NotSupported;
         if (mode != WindowMode::Windowed && mode != WindowMode::Fullscreen && mode != WindowMode::FullscreenAllMonitors)
             return Result::InvalidArgument;
-        if (mode == WindowMode::FullscreenAllMonitors && platform_.GetBackendId() == BackendId::Wayland)
-            return Result::NotSupported;
+        if (mode == WindowMode::FullscreenAllMonitors)
+            if (const auto result = RequireFeature(platform_, PlatformFeature::MultiMonitorFullscreen);
+                result != Result::Success)
+                return result;
         const auto nativeMode = mode == WindowMode::Windowed
                                     ? internal::FullScreenState::Windowed
                                     : (mode == WindowMode::Fullscreen ? internal::FullScreenState::SingleScreen
@@ -671,7 +702,8 @@ namespace LWS
         if (state != WindowShowState::Restored && state != WindowShowState::Maximized &&
             state != WindowShowState::Minimized)
             return Result::InvalidArgument;
-        if (state == WindowShowState::Minimized && platform_.GetBackendId() == BackendId::Wayland)
+        if (state == WindowShowState::Minimized && platform_.GetBackendId() == BackendId::Wayland &&
+            (impl_->parent != nullptr || impl_->externalChild))
             return Result::NotSupported;
         if (state == WindowShowState::Maximized && (impl_->parent != nullptr || impl_->externalChild))
             return Result::NotSupported;
@@ -706,16 +738,23 @@ namespace LWS
 
     Result Window::RequestActivation()
     {
+        return RequestActivation({});
+    }
+
+    Result Window::RequestActivation(std::string_view activationToken)
+    {
         if (!IsCreated())
             return Result::InvalidState;
         if (impl_->modalBlockers != 0)
             for (auto* child : impl_->children)
                 if (child->impl_->ownerModalActive)
-                    return child->RequestActivation();
-        if (platform_.GetBackendId() != BackendId::Win32 || impl_->parent != nullptr || impl_->externalChild)
+                    return child->RequestActivation(activationToken);
+        if (impl_->parent != nullptr || impl_->externalChild)
             return Result::NotSupported;
-        impl_->backend->setForeground();
-        return Result::Success;
+        if (const auto result = RequireFeature(platform_, PlatformFeature::ProgrammaticActivation);
+            result != Result::Success)
+            return result;
+        return impl_->backend->requestActivation(activationToken);
     }
 
     bool Window::HasKeyboardFocus() const
@@ -747,11 +786,8 @@ namespace LWS
             return Result::InvalidState;
         if (impl_->config.popupPlacement.has_value())
             return Result::NotSupported;
-        const auto supported = platform_.Supports(PlatformFeature::AlwaysOnTop);
-        if (!supported.has_value())
-            return supported.error();
-        if (!*supported)
-            return Result::NotSupported;
+        if (const auto result = RequireFeature(platform_, PlatformFeature::AlwaysOnTop); result != Result::Success)
+            return result;
         impl_->backend->setAlwaysOnTop(onTop);
         impl_->config.alwaysOnTop = onTop;
         return Result::Success;
@@ -865,8 +901,6 @@ namespace LWS
         if (cursor.resource_ == nullptr)
             return Result::InvalidArgument;
         const bool custom = cursor.IsCustom();
-        if (custom && platform_.GetBackendId() == BackendId::Wayland)
-            return Result::NotSupported;
         if (impl_->state == Impl::State::PreCreate)
         {
             impl_->cursor = std::move(cursor);

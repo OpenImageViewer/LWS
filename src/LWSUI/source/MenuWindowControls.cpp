@@ -48,9 +48,7 @@ namespace LWSUI
     }
     bool MenuBar::WindowButtonEnabled(WindowAction action) const
     {
-        return Enabled() && Visible() && HasWindowButton(action) &&
-               (action != WindowAction::Minimize ||
-                Host()->Window().GetPlatformContext().GetBackendId() != LWS::BackendId::Wayland);
+        return Enabled() && Visible() && HasWindowButton(action);
     }
     float MenuBar::WindowButtonsSpan() const
     {
@@ -180,9 +178,10 @@ namespace LWSUI
                 return;
             const auto handle = bar->Handle();
             auto close = bar->windowControls_.requestClose;
+            auto minimize = bar->windowControls_.requestMinimize;
             Close();
             const auto result = host_.Window().GetPlatformContext().PostTask(
-                [handle, action, captionDoubleClick, close = std::move(close)]
+                [handle, action, captionDoubleClick, close = std::move(close), minimize = std::move(minimize)]
                 {
                     auto* bar = static_cast<MenuBar*>(handle.Get());
                     if (!bar || !bar->Host() ||
@@ -192,6 +191,11 @@ namespace LWSUI
                     {
                         if (close)
                             close();
+                        return;
+                    }
+                    if (action == MenuWindowAction::Minimize && minimize)
+                    {
+                        minimize();
                         return;
                     }
                     auto& window = bar->Host()->Window();

@@ -17,7 +17,7 @@ namespace LWSUI
     }
     float MenuBar::IconSpan() const
     {
-        return icon_ ? std::min(24.f, std::max(0.f, Style().menuBarHeight - 8)) + 16 : 0;
+        return icon_ ? std::min(Style().menuBarIconSize, std::max(0.f, Style().menuBarHeight - 8)) + 16 : 0;
     }
     float MenuBar::ItemsSpan() const
     {
@@ -120,7 +120,7 @@ namespace LWSUI
         {
             const auto r = layout.icon;
             const auto bitmap = icon_->GetBuffer();
-            const float side = std::max(0.f, std::min({24.f, r.width - 8, r.height - 8}));
+            const float side = std::max(0.f, std::min({Style().menuBarIconSize, r.width - 8, r.height - 8}));
             if (side > 0 && bitmap.width && bitmap.height)
             {
                 const float scale = side / float(std::max(bitmap.width, bitmap.height));

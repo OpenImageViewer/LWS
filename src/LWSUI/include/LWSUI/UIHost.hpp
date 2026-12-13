@@ -10,7 +10,7 @@ namespace LWSUI
         class MenuSession;
         struct MenuSessionAccess;
         struct UIHostTestAccess;
-    }
+    }  // namespace internal
     struct PopupOptions
     {
         bool allowOutsideInput = false;
@@ -43,6 +43,15 @@ namespace LWSUI
         // Opt-in synchronous rendering on size notifications; never runs deferred application work.
         void SetRedrawOnResize(bool enabled) { redrawOnResize_ = enabled; }
         bool RedrawOnResize() const { return redrawOnResize_; }
+        // Draw a thin client-side outline around a top-level window's surface.
+        void SetClientFrameBorderVisible(bool visible)
+        {
+            if (clientFrameBorderVisible_ != visible)
+            {
+                clientFrameBorderVisible_ = visible;
+                Invalidate();
+            }
+        }
         // Windows uses native window DPI, not a ratio distorted by rounded logical dimensions.
         // Arrangement and painting must use the same scale. Other backends retain paired metrics.
         std::optional<LWS::ContentScale> DrawingScale() const;
@@ -70,14 +79,15 @@ namespace LWSUI
         // Replacement can fail if the current popup rejects committed closure.
         // Allows outside controls to receive input without dismissing the overlay.
         bool OpenPopup(Control& owner, std::unique_ptr<Control> popup, Rect bounds,
-                       std::function<void(EditPhase)> closed = {}, bool modal = false,
-                       PopupOptions options = {});
+                       std::function<void(EditPhase)> closed = {}, bool modal = false, PopupOptions options = {});
         void SetPopupCloseOnFocusLoss(bool value) { popupCloseOnFocusLoss_ = value; }
         void ClosePopup(EditPhase phase = EditPhase::Commit);
         bool HasPopupWithin(const Control& control) const;
         bool ShowContextMenu(Control& owner, const ContextMenuRequest&, std::vector<ContextMenuItem> items);
+        /// Opens menu items in an owned LWS popup window at a parent-client logical position.
+        bool ShowContextMenuPopup(Control& owner, std::vector<MenuItem> items, LWS::Point anchor);
         void CloseContextMenu();
-        bool HasContextMenu() const { return contextMenu_ != nullptr; }
+        bool HasContextMenu() const;
         bool HasPopup() const { return popup_ != nullptr; }
         bool Finish(EditPhase phase);
         const Control* LogicalParent(const Control& control) const;
@@ -140,7 +150,11 @@ namespace LWSUI
         Control* HitInput(float x, float y) const;
         bool FinishDeparture(Control& control, EditPhase phase);
         void ShowBlockedDepartureFeedback(Control& control);
-        enum class DialogKind { Information, Decision };
+        enum class DialogKind
+        {
+            Information,
+            Decision
+        };
         bool ShowDialog(Control& owner, std::string title, std::string message, std::vector<DecisionAction> actions,
                         std::string cancelCaption, std::function<void()> cancelled, DialogKind kind);
         bool PrepareDeparture(Control* next, EditPhase phase);
@@ -167,7 +181,8 @@ namespace LWSUI
         ControlHandle contextMenuOwner_, blockedDepartureField_;
         InvalidEditPolicy invalidEditPolicy_ = InvalidEditPolicy::KeepInvalid;
         bool suppressPointerRelease_ = false;
-        bool popupModal_ = false, popupAllowsOutsideInput_ = false, popupCloseOnFocusLoss_ = false, cursorApplied_ = false;
+        bool popupModal_ = false, popupAllowsOutsideInput_ = false, popupCloseOnFocusLoss_ = false,
+             cursorApplied_ = false;
         std::optional<DialogKind> dialogKind_;
         LWS::CursorShape cursorShape_ = LWS::CursorShape::Arrow;
         std::vector<std::pair<ControlHandle, std::function<void(Control&)>>> deferred_;
@@ -178,6 +193,7 @@ namespace LWSUI
         Rect barBounds_, rootBounds_;
         bool layoutDirty_ = true, paintDirty_ = true, updating_ = false;
         bool redrawOnResize_ = false, resizePending_ = false;
+        bool clientFrameBorderVisible_ = false;
         LWS::EventConnection listener_;
 #ifdef LWS_HAS_WIN32_BACKEND
         LWS::EventConnection win32HitTestListener_;

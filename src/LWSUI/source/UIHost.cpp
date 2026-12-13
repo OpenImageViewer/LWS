@@ -1,4 +1,5 @@
 #include <LWSUI/internal/ControlTree.hpp>
+#include <LWSUI/internal/ClientFrameBorder.hpp>
 #include <LWSUI/UIHost.hpp>
 #include <LWSUI/Primitives.hpp>
 #include <LWSUI/Containers.hpp>
@@ -83,7 +84,8 @@ namespace LWSUI
         CloseMainMenu();
         menuSession_.reset();
         CloseContextMenu();
-        if (dialogKind_ == DialogKind::Decision) ClosePopup(EditPhase::Cancel);
+        if (dialogKind_ == DialogKind::Decision)
+            ClosePopup(EditPhase::Cancel);
         popupClosed_ = {};
         popupOwner_ = {};
         if (popup_)
@@ -98,7 +100,8 @@ namespace LWSUI
         CloseMainMenu();
         const bool decision = dialogKind_ == DialogKind::Decision;
         ClosePopup(EditPhase::Cancel);
-        if (decision) ClosePopup(EditPhase::Cancel);
+        if (decision)
+            ClosePopup(EditPhase::Cancel);
         if (root_)
         {
             root_->Finish(EditPhase::Cancel);
@@ -375,6 +378,12 @@ namespace LWSUI
         if (contextMenu_)
             contextMenu_->Render(canvas_);
         RenderTooltip(canvas_);
+        if (clientFrameBorderVisible_ && !window_.GetParent() && window_.GetWindowMode() == LWS::WindowMode::Windowed &&
+            window_.GetShowState() == LWS::WindowShowState::Restored)
+        {
+            internal::DrawClientFrameBorder(canvas_, float(size.width), float(size.height), theme_.borderWidth,
+                                            theme_.line);
+        }
         const auto bitmap = canvas_.End();
         if (!current())
             return resizePending_;
@@ -425,8 +434,8 @@ namespace LWSUI
                 break;
             default:
                 barBounds_ = {std::clamp(floatingX_, 0.f, std::max(0.f, width - measured.width)),
-                              std::clamp(floatingY_, 0.f, std::max(0.f, height - measured.height)),
-                              measured.width, measured.height};
+                              std::clamp(floatingY_, 0.f, std::max(0.f, height - measured.height)), measured.width,
+                              measured.height};
                 break;
         }
         menuBar_->Arrange(barBounds_);
@@ -449,13 +458,15 @@ namespace LWSUI
     }
     const Control* UIHost::LogicalParent(const Control& control) const
     {
-        if (control.Parent()) return control.Parent();
+        if (control.Parent())
+            return control.Parent();
         return &control == popup_.get() ? popupOwner_.Get() : nullptr;
     }
     InvalidEditPolicy UIHost::DeparturePolicy(const Control& control) const
     {
         for (auto* current = &control; current; current = LogicalParent(*current))
-            if (auto policy = current->GetInvalidEditPolicy()) return *policy;
+            if (auto policy = current->GetInvalidEditPolicy())
+                return *policy;
         return invalidEditPolicy_;
     }
     std::vector<ValidationIssue> UIHost::CollectValidationIssues(const Control& root)
@@ -469,16 +480,25 @@ namespace LWSUI
                 auto policy = host ? host->DeparturePolicy(control) : InvalidEditPolicy::KeepInvalid;
                 if (!host)
                     for (auto* current = &control; current; current = current->Parent())
-                        if (auto override = current->GetInvalidEditPolicy()) { policy = *override; break; }
+                        if (auto override = current->GetInvalidEditPolicy())
+                        {
+                            policy = *override;
+                            break;
+                        }
                 issues.push_back({control.Handle(), std::move(error), policy});
             }
             if (const auto* group = dynamic_cast<const Container*>(&control))
-                for (const auto& child : group->Children()) self(self, *child);
+                for (const auto& child : group->Children())
+                    self(self, *child);
         };
         collect(collect, root);
         if (host && host->popup_)
             for (const auto* owner = host->popupOwner_.Get(); owner; owner = host->LogicalParent(*owner))
-                if (owner == &root) { collect(collect, *host->popup_); break; }
+                if (owner == &root)
+                {
+                    collect(collect, *host->popup_);
+                    break;
+                }
         return issues;
     }
     void UIHost::ShowBlockedDepartureFeedback(Control& control)
@@ -496,20 +516,23 @@ namespace LWSUI
     {
         const auto handle = control.Handle();
         const auto policy = DeparturePolicy(control);
-        if (control.Finish(phase)) return true;
-        if (phase == EditPhase::Commit && policy == InvalidEditPolicy::KeepInvalid) return true;
+        if (control.Finish(phase))
+            return true;
+        if (phase == EditPhase::Commit && policy == InvalidEditPolicy::KeepInvalid)
+            return true;
         auto* live = handle.Get();
         if (live && phase == EditPhase::Commit && policy == InvalidEditPolicy::BlockOnLeave)
         {
             ShowBlockedDepartureFeedback(*live);
         }
-        return phase == EditPhase::Commit && policy == InvalidEditPolicy::DiscardOnLeave &&
-               live && live->Finish(EditPhase::Cancel);
+        return phase == EditPhase::Commit && policy == InvalidEditPolicy::DiscardOnLeave && live &&
+               live->Finish(EditPhase::Cancel);
     }
     bool UIHost::PrepareDeparture(Control* next, EditPhase phase)
     {
         auto* old = focus_.Get();
-        if (!old) return true;
+        if (!old)
+            return true;
         const auto previous = old->Handle();
         // Popup focus stays within its owner's logical editing scope.
         auto* logicalNext = InPopup(next) ? popupOwner_.Get() : next;
@@ -530,7 +553,8 @@ namespace LWSUI
                     return false;
                 }
                 if (policy == InvalidEditPolicy::DiscardOnLeave &&
-                    (!live || !live->PrepareFocusLoss(logicalNext, EditPhase::Cancel))) return false;
+                    (!live || !live->PrepareFocusLoss(logicalNext, EditPhase::Cancel)))
+                    return false;
             }
             ancestor = parent.Get();
         }
@@ -539,20 +563,24 @@ namespace LWSUI
     }
     bool UIHost::Focus(Control* c)
     {
-        if (c && (c->Host() != this || !Available(c))) return false;
+        if (c && (c->Host() != this || !Available(c)))
+            return false;
         const auto requested = c ? c->Handle() : ControlHandle{};
         if (popup_ && popupCloseOnFocusLoss_ && !internal::IsWithin(c, popupOwner_.Get()) && !InPopup(c))
             ClosePopup(EditPhase::Cancel);
         if (requested)
         {
             c = requested.Get();
-            if (!c || c->Host() != this || !Available(c)) return false;
+            if (!c || c->Host() != this || !Available(c))
+                return false;
         }
-        if (c == focus_.Get()) return true;
+        if (c == focus_.Get())
+            return true;
         const auto nextHandle = c ? c->Handle() : ControlHandle{};
         const auto previous = focus_;
         CloseContextMenu();
-        if ((!c || !c->preserveEditOnFocus) && !PrepareDeparture(c, c ? c->focusLossPhase : EditPhase::Commit)) return false;
+        if ((!c || !c->preserveEditOnFocus) && !PrepareDeparture(c, c ? c->focusLossPhase : EditPhase::Commit))
+            return false;
         blockedDepartureField_ = {};
         for (auto* current = previous.Get(); current;)
         {
@@ -560,7 +588,8 @@ namespace LWSUI
             current->Dispatch({InputKind::Blur});
             current = parent.Get();
         }
-        if (c && (!nextHandle || nextHandle.Get()->Host() != this || !Available(nextHandle.Get()))) return false;
+        if (c && (!nextHandle || nextHandle.Get()->Host() != this || !Available(nextHandle.Get())))
+            return false;
         c = nextHandle.Get();
         focus_ = nextHandle;
         if (c)
@@ -597,7 +626,7 @@ namespace LWSUI
             pointerHover_ = {};
             UpdateCursor();
         }
-        if (contextMenuOwner_.Get() == &c)
+        if (contextMenuOwner_.Get() == &c || (menuSession_ && menuSession_->OwnsContextMenu(c)))
             CloseContextMenu();
         if (popupOwner_.Get() == &c)
             ClosePopup(EditPhase::Cancel);
@@ -647,34 +676,36 @@ namespace LWSUI
         Invalidate(true);
         return true;
     }
-    void UIHost::ShowMessageBox(Control& owner, std::string title, std::string message,
-                                std::function<void()> dismissed)
+    void UIHost::ShowMessageBox(Control& owner, std::string title, std::string message, std::function<void()> dismissed)
     {
         // Informational messages leave invalid popup edits in place with inline feedback.
         if (popup_ && !CollectValidationIssues(*popup_).empty())
         {
             ShowBlockedDepartureFeedback(*popup_);
-            if (blockedDepartureField_) Focus(blockedDepartureField_.Get());
+            if (blockedDepartureField_)
+                Focus(blockedDepartureField_.Get());
             return;
         }
-        ShowDialog(owner, std::move(title), std::move(message), {}, "OK", std::move(dismissed), DialogKind::Information);
+        ShowDialog(owner, std::move(title), std::move(message), {}, "OK", std::move(dismissed),
+                   DialogKind::Information);
     }
     bool UIHost::ShowDecisionBox(Control& owner, std::string title, std::string message,
                                  std::vector<DecisionAction> actions, std::string cancelCaption,
                                  std::function<void()> cancelled)
     {
-        return ShowDialog(owner, std::move(title), std::move(message), std::move(actions),
-                          std::move(cancelCaption), std::move(cancelled), DialogKind::Decision);
+        return ShowDialog(owner, std::move(title), std::move(message), std::move(actions), std::move(cancelCaption),
+                          std::move(cancelled), DialogKind::Decision);
     }
-    bool UIHost::ShowDialog(Control& owner, std::string title, std::string message,
-                            std::vector<DecisionAction> actions, std::string cancelCaption,
-                            std::function<void()> cancelled, DialogKind kind)
+    bool UIHost::ShowDialog(Control& owner, std::string title, std::string message, std::vector<DecisionAction> actions,
+                            std::string cancelCaption, std::function<void()> cancelled, DialogKind kind)
     {
-        if (owner.Host() != this || dialogKind_) return false;
+        if (owner.Host() != this || dialogKind_)
+            return false;
         if (kind == DialogKind::Information)
         {
             ClosePopup();
-            if (popup_) return false;
+            if (popup_)
+                return false;
         }
         struct Suspended
         {
@@ -691,10 +722,11 @@ namespace LWSUI
         class MessageDialog final : public Panel
         {
           public:
+
             Button* cancel = nullptr;
             std::vector<LWSUI::Event<void()>::Connection> clicks;
             MessageDialog(std::string title, std::string message, std::vector<DecisionAction> actions,
-                           std::string cancelCaption, std::shared_ptr<Suspended> state, DialogKind kind)
+                          std::string cancelCaption, std::shared_ptr<Suspended> state, DialogKind kind)
                 : kind_(kind)
             {
                 padding = {16, 16, 16, 16};
@@ -713,16 +745,18 @@ namespace LWSUI
                     titleRow->AddDocked(std::move(heading), Dock::Fill);
                     layout->AddDocked(std::move(titleRow), Dock::Top);
                 }
-                else layout->AddDocked(std::move(heading), Dock::Top);
+                else
+                    layout->AddDocked(std::move(heading), Dock::Top);
                 auto buttons = std::make_unique<StackPanel>();
                 for (auto& action : actions)
                 {
                     auto& button = buttons->Emplace<Button>(std::move(action.caption));
-                    clicks.push_back(button.OnClick.Connect([this, state, selected = std::move(action.selected)]
-                    {
-                        state->selected = selected;
-                        Host()->ClosePopup(EditPhase::Cancel);
-                    }));
+                    clicks.push_back(button.OnClick.Connect(
+                        [this, state, selected = std::move(action.selected)]
+                        {
+                            state->selected = selected;
+                            Host()->ClosePopup(EditPhase::Cancel);
+                        }));
                 }
                 cancel = &buttons->Emplace<Button>(std::move(cancelCaption));
                 clicks.push_back(cancel->OnClick.Connect([this] { Host()->ClosePopup(EditPhase::Cancel); }));
@@ -734,7 +768,9 @@ namespace LWSUI
                 layout->AddDocked(std::move(scroll), Dock::Fill);
                 SetContent(std::move(layout));
             }
+
           protected:
+
             bool OnPreviewInput(const Input& input) override
             {
                 if (kind_ == DialogKind::Information && input.kind == InputKind::KeyDown &&
@@ -745,16 +781,19 @@ namespace LWSUI
                 }
                 return Panel::OnPreviewInput(input);
             }
+
           private:
+
             DialogKind kind_;
         };
-        auto dialog = std::make_unique<MessageDialog>(std::move(title), std::move(message),
-                                                      std::move(actions), std::move(cancelCaption), state, kind);
+        auto dialog = std::make_unique<MessageDialog>(std::move(title), std::move(message), std::move(actions),
+                                                      std::move(cancelCaption), state, kind);
         auto* cancel = dialog->cancel;
         state->popup = std::move(popup_);
         state->owner = popupOwner_;
         state->focus = focus_;
-        if (kind == DialogKind::Information && focus_) focus_.Get()->Dispatch({InputKind::Blur});
+        if (kind == DialogKind::Information && focus_)
+            focus_.Get()->Dispatch({InputKind::Blur});
         state->bounds = popupBounds_;
         state->closed = std::move(popupClosed_);
         state->modal = popupModal_;
@@ -773,26 +812,32 @@ namespace LWSUI
             popupAllowsOutsideInput_ = state->allowOutsideInput;
             popupCloseOnFocusLoss_ = state->closeOnFocusLoss;
             focus_ = kind == DialogKind::Information ? ControlHandle{} : state->focus;
-            if (auto* control = focus_.Get()) control->Dispatch({InputKind::Focus});
+            if (auto* control = focus_.Get())
+                control->Dispatch({InputKind::Focus});
             Invalidate(true);
         };
         const auto size = window_.GetClientAreaMetrics().logical;
         const float width = std::min(kind == DialogKind::Decision ? 560.f : 520.f, float(size.x));
         const float height = std::min(kind == DialogKind::Decision ? 420.f : 320.f, float(size.y));
         const auto handle = owner.Handle();
-        if (!OpenPopup(owner, std::move(dialog), {(size.x - width) / 2, (size.y - height) / 2, width, height},
-                       [this, state, restore, handle, kind, cancelled = std::move(cancelled)](EditPhase)
-                       {
-                           restore();
-                           auto callback = state->selected ? std::move(state->selected) : cancelled;
-                           if (kind == DialogKind::Information)
-                           {
-                               focus_ = {};
-                               if (callback) callback();
-                               if (!focus_ && state->focus) Focus(state->focus.Get());
-                           }
-                           else if (callback) Post(handle, [callback = std::move(callback)](Control&) { callback(); });
-                       }, true))
+        if (!OpenPopup(
+                owner, std::move(dialog), {(size.x - width) / 2, (size.y - height) / 2, width, height},
+                [this, state, restore, handle, kind, cancelled = std::move(cancelled)](EditPhase)
+                {
+                    restore();
+                    auto callback = state->selected ? std::move(state->selected) : cancelled;
+                    if (kind == DialogKind::Information)
+                    {
+                        focus_ = {};
+                        if (callback)
+                            callback();
+                        if (!focus_ && state->focus)
+                            Focus(state->focus.Get());
+                    }
+                    else if (callback)
+                        Post(handle, [callback = std::move(callback)](Control&) { callback(); });
+                },
+                true))
         {
             restore();
             return false;
@@ -883,23 +928,26 @@ namespace LWSUI
     void UIHost::RenderTooltip(Canvas& canvas)
     {
         auto* feedback = dynamic_cast<TextBox*>(blockedDepartureField_.Get());
-        if (!feedback || feedback->InputFeedback().empty()) feedback = dynamic_cast<TextBox*>(focus_.Get());
-        if (auto* text = feedback; text && !text->InputFeedback().empty() &&
-            !contextMenu_ && !HasOpenMenu() && !capture_)
+        if (!feedback || feedback->InputFeedback().empty())
+            feedback = dynamic_cast<TextBox*>(focus_.Get());
+        if (auto* text = feedback;
+            text && !text->InputFeedback().empty() && !contextMenu_ && !HasOpenMenu() && !capture_)
         {
             const auto size = window_.GetClientAreaMetrics().logical;
             const auto b = text->Bounds();
             const auto& style = PopupStyle();
             const float p = style.padding;
             const auto message = text->InputFeedback();
-            const float width = std::min(float(size.x), std::min(420.f, canvas.Measure(message, style.smallFont) + 2 * p));
-            const float height = canvas.TextHeight(message, std::max(1.f, width - 2 * p), style.smallFont, true) + 2 * p;
+            const float width = std::min(float(size.x),
+                                         std::min(420.f, canvas.Measure(message, style.smallFont) + 2 * p));
+            const float height = canvas.TextHeight(message, std::max(1.f, width - 2 * p), style.smallFont, true) +
+                                 2 * p;
             const float x = std::clamp(b.x, 0.f, std::max(0.f, float(size.x) - width));
             const float y = b.y + b.height + height <= size.y ? b.y + b.height : std::max(0.f, b.y - height);
             canvas.Fill(x, y, width, height, style.background);
             canvas.Fill(x, y, 3.f, height, style.error);
-            canvas.Text(message, x + p, y + p, std::max(1.f, width - 2 * p), height - 2 * p,
-                        style.foreground, style.smallFont, true);
+            canvas.Text(message, x + p, y + p, std::max(1.f, width - 2 * p), height - 2 * p, style.foreground,
+                        style.smallFont, true);
             return;
         }
         if (popup_ || contextMenu_ || HasOpenMenu() || capture_)
@@ -914,14 +962,13 @@ namespace LWSUI
         const auto& style = PopupStyle();
         const float p = style.padding;
         const float width = std::min(float(size.x), canvas.Measure(owner->Tooltip(), style.smallFont) + 2 * p);
-        const float height = canvas.TextHeight(owner->Tooltip(), std::max(1.f, width - 2 * p), style.smallFont,
-                                                false) +
+        const float height = canvas.TextHeight(owner->Tooltip(), std::max(1.f, width - 2 * p), style.smallFont, false) +
                              2 * p;
         const float x = std::clamp(b.x, 0.f, std::max(0.f, float(size.x) - width));
         const float y = b.y + b.height + height <= size.y ? b.y + b.height : std::max(0.f, b.y - height);
         canvas.Fill(x, y, width, height, style.background);
         canvas.CenteredText(owner->Tooltip(), x + p, y, std::max(0.f, width - 2 * p), height, style.foreground,
-                             style.smallFont);
+                            style.smallFont);
     }
     bool UIHost::ContextMenuOwnerValid() const
     {
@@ -986,24 +1033,45 @@ namespace LWSUI
         Invalidate();
         return true;
     }
+
+    bool UIHost::ShowContextMenuPopup(Control& owner, std::vector<MenuItem> items, LWS::Point anchor)
+    {
+        if (!Available(&owner) || owner.Host() != this || (popup_ && !InPopup(&owner)) || capture_ || items.empty())
+            return false;
+        CloseContextMenu();
+        CloseMainMenu();
+        if (!menuSession_)
+            menuSession_ = std::make_unique<internal::MenuSession>(*this);
+        return menuSession_->OpenContextMenu(owner, std::move(items), anchor);
+    }
     void UIHost::CloseContextMenu()
     {
-        if (!contextMenu_)
-            return;
-        contextMenu_->Dispatch({InputKind::Cancel});
-        contextMenu_->Finish(EditPhase::Cancel);
-        contextMenuOwner_ = {};
-        contextMenu_->Attach(nullptr, nullptr);
-        retired_.push_back(std::move(contextMenu_));
-        Invalidate();
+        if (contextMenu_)
+        {
+            contextMenu_->Dispatch({InputKind::Cancel});
+            contextMenu_->Finish(EditPhase::Cancel);
+            contextMenuOwner_ = {};
+            contextMenu_->Attach(nullptr, nullptr);
+            retired_.push_back(std::move(contextMenu_));
+            Invalidate();
+        }
+        if (menuSession_ && menuSession_->HasContextMenu())
+            menuSession_->Close();
+    }
+    bool UIHost::HasContextMenu() const
+    {
+        return contextMenu_ != nullptr || (menuSession_ && menuSession_->HasContextMenu());
     }
     bool UIHost::RequestContextMenu(Input input, bool keyboard)
     {
         if (capture_)
             return true;
         auto* tree = popup_ ? popup_.get() : root_.get();
-        auto* target = keyboard ? focus_.Get() : menuBar_ && !popup_ && menuBar_->HitContent(input.x, input.y)
-            ? menuBar_->HitContent(input.x, input.y) : tree ? tree->HitTest(input.x, input.y) : nullptr;
+        auto* target = keyboard ? focus_.Get()
+                       : menuBar_ && !popup_ && menuBar_->HitContent(input.x, input.y)
+                           ? menuBar_->HitContent(input.x, input.y)
+                       : tree ? tree->HitTest(input.x, input.y)
+                              : nullptr;
         if (!Available(target) || (popup_ && !InPopup(target)))
             return false;
         auto* owner = target;
@@ -1068,11 +1136,14 @@ namespace LWSUI
     Control* UIHost::HitInput(float x, float y) const
     {
         if (popup_)
-            if (auto* hit = popup_->HitTest(x, y)) return hit;
+            if (auto* hit = popup_->HitTest(x, y))
+                return hit;
         const bool outsidePopup = popup_ && popupAllowsOutsideInput_ && !popupBounds_.Contains(x, y);
         auto* hit = menuBar_ ? menuBar_->HitContent(x, y) : nullptr;
-        if (!hit && root_) hit = root_->HitTest(x, y);
-        if (!hit && menuBar_ && menuBar_->Bounds().Contains(x, y)) hit = menuBar_.get();
+        if (!hit && root_)
+            hit = root_->HitTest(x, y);
+        if (!hit && menuBar_ && menuBar_->Bounds().Contains(x, y))
+            hit = menuBar_.get();
         return hit && Available(hit) && (!popup_ || hit->allowDuringPopup || outsidePopup) ? hit : nullptr;
     }
     bool UIHost::Route(Input input)
@@ -1088,7 +1159,8 @@ namespace LWSUI
         {
             bool handled = false;
             OnCommandInput.Raise(input, handled);
-            if (handled) return true;
+            if (handled)
+                return true;
         }
         if (input.kind == InputKind::Down && !capture_ && !contextMenu_)
         {
@@ -1096,25 +1168,29 @@ namespace LWSUI
             if (popup_ && !popupBounds_.Contains(input.x, input.y) && (!target || !target->preserveEditOnFocus))
             {
                 const auto issues = CollectValidationIssues(*popup_);
-                const bool discard = !issues.empty() && std::all_of(issues.begin(), issues.end(),
-                    [](const auto& issue) { return issue.policy == InvalidEditPolicy::DiscardOnLeave; });
+                const bool discard = !issues.empty() &&
+                                     std::all_of(issues.begin(), issues.end(), [](const auto& issue)
+                                                 { return issue.policy == InvalidEditPolicy::DiscardOnLeave; });
                 if (discard)
                 {
                     ClosePopup(EditPhase::Cancel);
-                    if (popup_) return true;
+                    if (popup_)
+                        return true;
                 }
             }
             {
                 auto* hit = HitInput(input.x, input.y);
                 // Caption actions keep focus in the editor. The form close guard decides dismissal.
-                if (hit && hit != menuBar_.get() && !hit->Focusable() && focus_ && !internal::IsWithin(hit, focus_.Get()))
-                    if (!PrepareDeparture(hit, hit->focusLossPhase)) return true;
+                if (hit && hit != menuBar_.get() && !hit->Focusable() && focus_ &&
+                    !internal::IsWithin(hit, focus_.Get()))
+                    if (!PrepareDeparture(hit, hit->focusLossPhase))
+                        return true;
             }
         }
         // A captured gesture and an active overlay own input until completed. The menu's own
         // tracking and caption-button capture belong to its session; other capture uses normal routing.
-        if (!popup_ && !contextMenu_ && (!capture_ || capture_.Get() == menuBar_.get()) &&
-            menuSession_ && menuSession_->OnInput(input))
+        if (!popup_ && !contextMenu_ && (!capture_ || capture_.Get() == menuBar_.get()) && menuSession_ &&
+            menuSession_->OnInput(input))
             return true;
         if (contextMenu_)
             return RouteContextMenu(input);
@@ -1128,7 +1204,9 @@ namespace LWSUI
             !input.alt)
             return input.repeat || RequestContextMenu(input, true);
         auto* preview = popup_ ? popup_.get() : root_.get();
-        if (!popup_ && menuBar_ && menuBar_->Visible() && menuBar_->Enabled() && menuBar_->ContentActive() && menuBar_->Content()->PreviewInput(input)) return true;
+        if (!popup_ && menuBar_ && menuBar_->Visible() && menuBar_->Enabled() && menuBar_->ContentActive() &&
+            menuBar_->Content()->PreviewInput(input))
+            return true;
         if (preview && preview->PreviewInput(input))
             return true;
         bool pointer = input.kind == InputKind::Down || input.kind == InputKind::Up || input.kind == InputKind::Move ||
@@ -1153,7 +1231,8 @@ namespace LWSUI
             target = capture_.Get();
             if (target && popup_ && !InPopup(target) && !target->allowDuringPopup)
                 target = nullptr;
-            if (!target) target = HitInput(input.x, input.y);
+            if (!target)
+                target = HitInput(input.x, input.y);
             Hover(target);
             if (input.kind == InputKind::Down)
             {
@@ -1189,14 +1268,16 @@ namespace LWSUI
                 {
                     if (!c || !c->Visible() || !c->Enabled())
                         return;
-                    if (menuBar_ && menuBar_->InContent(c) && (c->Bounds().width <= 0 || c->Bounds().height <= 0)) return;
+                    if (menuBar_ && menuBar_->InContent(c) && (c->Bounds().width <= 0 || c->Bounds().height <= 0))
+                        return;
                     if (c->Focusable())
                         choices.push_back(c);
                     if (auto* group = dynamic_cast<Container*>(c))
                         for (auto& child : group->Children())
                             self(self, child.get());
                 };
-                if (!popup_ && menuBar_ && menuBar_->Visible() && menuBar_->Enabled() && menuBar_->ContentActive()) collect(collect, menuBar_->Content());
+                if (!popup_ && menuBar_ && menuBar_->Visible() && menuBar_->Enabled() && menuBar_->ContentActive())
+                    collect(collect, menuBar_->Content());
                 collect(collect, popup_ ? popup_.get() : root_.get());
                 if (!choices.empty())
                 {
@@ -1219,7 +1300,8 @@ namespace LWSUI
         {
             bool handled = false;
             OnUnhandledKeyDown.Raise(input, handled);
-            if (handled) return true;
+            if (handled)
+                return true;
         }
         return popup_ != nullptr || (pointer && menuBar_ && menuBar_->ContentOccupied(input.x, input.y));
     }
@@ -1286,10 +1368,15 @@ namespace LWSUI
         }
         if (std::holds_alternative<LWS::EventFocusLost>(event))
         {
-            if (popup_ && popupCloseOnFocusLoss_) ClosePopup(EditPhase::Cancel);
+            if (popup_ && popupCloseOnFocusLoss_)
+                ClosePopup(EditPhase::Cancel);
+            const bool deferContextMenuDismissal = menuSession_ && menuSession_->HasContextMenu() &&
+                                                   window_.GetPlatformContext().GetBackendId() ==
+                                                       LWS::BackendId::Wayland;
             if (menuSession_)
                 menuSession_->FocusLost();
-            CloseContextMenu();
+            if (!deferContextMenuDismissal)
+                CloseContextMenu();
             if (auto* captured = capture_.Get())
             {
                 captured->Dispatch({InputKind::Cancel});

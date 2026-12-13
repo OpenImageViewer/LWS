@@ -1,6 +1,7 @@
 #pragma once
 #include <LWS/source/internal/Backends.hpp>
 
+#include <memory>
 #include <unordered_set>
 
 namespace LWS
@@ -11,7 +12,7 @@ namespace LWS
     /// Protocol mapping:
     ///   setVisible()       → wl_pointer.set_cursor(null) to hide; restore named cursor to show
     ///   setCursorShape()   → wl_cursor_theme_load + wl_cursor_image + wl_pointer.set_cursor
-    ///   setCustomCursor()  → not supported until the API carries hotspot and buffer lifetime information
+    ///   setCustomCursor()  → wl_shm buffer with compositor-release lifetime tracking
     class CursorBackendWayland : public internal::ICursorBackend
     {
       public:
@@ -33,6 +34,8 @@ namespace LWS
         void apply();
 
         std::unordered_set<WindowBackendWayland*> fOwners;
+        std::shared_ptr<const Bitmap> fCustomBitmap;
+        Point fHotspot{};
         bool fVisible = true;
         CursorShape fShape = CursorShape::Arrow;
     };

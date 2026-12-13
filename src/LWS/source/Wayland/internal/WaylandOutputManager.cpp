@@ -9,6 +9,132 @@
 
 namespace LWS::internal
 {
+    namespace
+    {
+        bool SameRect(const Rect& left, const Rect& right)
+        {
+            return left.GetCorner(LLUtils::TopLeft) == right.GetCorner(LLUtils::TopLeft) &&
+                   left.GetCorner(LLUtils::BottomRight) == right.GetCorner(LLUtils::BottomRight);
+        }
+
+        bool SameMonitor(const MonitorDesc& left, const MonitorDesc& right)
+        {
+            return left.handle == right.handle && left.deviceName == right.deviceName &&
+                   SameRect(left.monitorRect, right.monitorRect) && SameRect(left.workRect, right.workRect) &&
+                   left.contentScale == right.contentScale && left.pixelSize.x == right.pixelSize.x &&
+                   left.pixelSize.y == right.pixelSize.y && left.displayFrequency == right.displayFrequency &&
+                   left.primary == right.primary;
+        }
+    }  // namespace
+
+    WaylandOutputGeometry CalculateWaylandOutputGeometry(Size pixelSize, int32_t scale, bool rotated, Point position,
+                                                         std::optional<Point> logicalPosition,
+                                                         std::optional<Size> logicalSize)
+    {
+        Size orientedPixelSize = pixelSize;
+        if (rotated)
+            std::swap(orientedPixelSize.x, orientedPixelSize.y);
+
+        Size size;
+        if (logicalSize)
+            size = *logicalSize;
+        else
+        {
+            const int32_t fallbackScale = std::max(scale, 1);
+            size = {orientedPixelSize.x / fallbackScale, orientedPixelSize.y / fallbackScale};
+        }
+
+        const double integerScale = static_cast<double>(std::max(scale, 1));
+        ContentScale contentScale{integerScale, integerScale};
+        // The compositor's logical size gives the effective scale; wl_output.scale is only an integer buffer scale.
+        if (logicalSize && logicalSize->x > 0 && logicalSize->y > 0 && orientedPixelSize.x > 0 &&
+            orientedPixelSize.y > 0)
+        {
+            contentScale = {static_cast<double>(orientedPixelSize.x) / logicalSize->x,
+                            static_cast<double>(orientedPixelSize.y) / logicalSize->y};
+        }
+
+        const Point origin = logicalPosition.value_or(position);
+        return {.bounds = {origin, {origin.x + size.x, origin.y + size.y}}, .contentScale = contentScale};
+    }
+
+    bool IsAuthoritativeWaylandOutputCompletion(bool hasLogicalOutput, uint32_t managerVersion,
+                                                WaylandOutputCompletion completion) noexcept
+    {
+        if (!hasLogicalOutput)
+            return completion == WaylandOutputCompletion::Core;
+        return completion == (managerVersion >= 3 ? WaylandOutputCompletion::Core : WaylandOutputCompletion::Logical);
+    }
+
+    void WaylandOutputManager::Output::updateBounds()
+    {
+        // The compositor's logical size accounts for fractional scaling and output rotation.
+        // The wl_output integer scale is a buffer scale and only provides a fallback.
+        const auto geometry = CalculateWaylandOutputGeometry(description.pixelSize, scale, rotated, position,
+                                                             logicalPosition, logicalSize);
+        description.monitorRect = geometry.bounds;
+        // Wayland provides no portable work-area protocol; expose the full bounds as the documented fallback.
+        description.workRect = description.monitorRect;
+        description.contentScale = geometry.contentScale;
+    }
+
+    void WaylandOutputManager::bindManager(wl_registry* registry, uint32_t name, uint32_t version)
+    {
+        if (fLogicalOutputManager != nullptr)
+            return;
+        fLogicalOutputManagerVersion = std::min(version, 3U);
+        fLogicalOutputManager = static_cast<zxdg_output_manager_v1*>(
+            wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, fLogicalOutputManagerVersion));
+        fLogicalOutputManagerName = name;
+        for (auto& output : fOutputs)
+            bindLogicalOutput(output);
+    }
+
+    void WaylandOutputManager::bindLogicalOutput(Output& output)
+    {
+        if (fLogicalOutputManager == nullptr || output.logicalOutput != nullptr)
+            return;
+        output.logicalOutput = zxdg_output_manager_v1_get_xdg_output(fLogicalOutputManager, output.object);
+        static constexpr zxdg_output_v1_listener listener{
+            .logical_position =
+                [](void* data, zxdg_output_v1* object, int32_t x, int32_t y)
+            {
+                auto& outputs = static_cast<WaylandOutputManager*>(data)->fOutputs;
+                if (const auto it = std::ranges::find(outputs, object, &Output::logicalOutput); it != outputs.end())
+                {
+                    it->logicalPosition = Point{x, y};
+                    it->updateBounds();
+                }
+            },
+            .logical_size =
+                [](void* data, zxdg_output_v1* object, int32_t width, int32_t height)
+            {
+                auto& outputs = static_cast<WaylandOutputManager*>(data)->fOutputs;
+                if (const auto it = std::ranges::find(outputs, object, &Output::logicalOutput); it != outputs.end())
+                {
+                    if (width > 0 && height > 0)
+                        it->logicalSize = Size{width, height};
+                    else
+                        it->logicalSize.reset();
+                    it->updateBounds();
+                }
+            },
+            .done =
+                [](void* data, zxdg_output_v1* object)
+            {
+                auto& manager = *static_cast<WaylandOutputManager*>(data);
+                if (const auto it = std::ranges::find(manager.fOutputs, object, &Output::logicalOutput);
+                    it != manager.fOutputs.end())
+                    if (IsAuthoritativeWaylandOutputCompletion(true, manager.fLogicalOutputManagerVersion,
+                                                               WaylandOutputCompletion::Logical))
+                        manager.publishIfChanged(*it);
+            },
+            .name = [](void*, zxdg_output_v1*, const char*) {},
+            .description = [](void*, zxdg_output_v1*, const char*) {},
+        };
+        zxdg_output_v1_add_listener(output.logicalOutput, &listener, this);
+    }
+
     void WaylandOutputManager::bindOutput(wl_registry* registry, uint32_t name, uint32_t version)
     {
         Output output;
@@ -27,17 +153,40 @@ namespace LWS::internal
             .description = outputDescription,
         };
         wl_output_add_listener(fOutputs.back().object, &outputListener, this);
+        bindLogicalOutput(fOutputs.back());
     }
 
     void WaylandOutputManager::removeGlobal(uint32_t name)
     {
+        if (name == fLogicalOutputManagerName && fLogicalOutputManager != nullptr)
+        {
+            for (Output& output : fOutputs)
+            {
+                if (output.logicalOutput != nullptr)
+                    zxdg_output_v1_destroy(output.logicalOutput);
+                output.logicalOutput = nullptr;
+                output.logicalPosition.reset();
+                output.logicalSize.reset();
+                output.updateBounds();
+                publishIfChanged(output);
+            }
+            zxdg_output_manager_v1_destroy(fLogicalOutputManager);
+            fLogicalOutputManager = nullptr;
+            fLogicalOutputManagerName = 0;
+            fLogicalOutputManagerVersion = 0;
+            return;
+        }
         const auto it = std::ranges::find(fOutputs, name, &Output::registryName);
         if (it == fOutputs.end())
             return;
         wl_output* output = it->object;
+        if (it->logicalOutput != nullptr)
+            zxdg_output_v1_destroy(it->logicalOutput);
         fOutputs.erase(it);
         if (!fOutputs.empty())
             fOutputs.front().description.primary = true;
+        for (Output& remaining : fOutputs)
+            publishIfChanged(remaining);
         fPlatform.outputChanged(output, true);
         wl_output_destroy(output);
     }
@@ -46,7 +195,8 @@ namespace LWS::internal
     {
         std::vector<MonitorDesc> result;
         result.reserve(fOutputs.size());
-        for (const auto& output : fOutputs) result.push_back(output.description);
+        for (const auto& output : fOutputs)
+            result.push_back(output.description);
         return result;
     }
 
@@ -94,14 +244,15 @@ namespace LWS::internal
     }
 
     void WaylandOutputManager::outputGeometry(void* data, wl_output* output, int32_t x, int32_t y, int32_t, int32_t,
-                                              int32_t, const char*, const char*, int32_t)
+                                              int32_t, const char*, const char*, int32_t transform)
     {
         auto& manager = *static_cast<WaylandOutputManager*>(data);
         if (Output* item = manager.findOutput(output); item != nullptr)
         {
-            const Size size{item->description.monitorRect.GetWidth(), item->description.monitorRect.GetHeight()};
-            item->description.monitorRect = {{x, y}, {x + size.x, y + size.y}};
-            item->description.workRect = item->description.monitorRect;
+            item->position = {x, y};
+            item->rotated = transform == WL_OUTPUT_TRANSFORM_90 || transform == WL_OUTPUT_TRANSFORM_270 ||
+                            transform == WL_OUTPUT_TRANSFORM_FLIPPED_90 || transform == WL_OUTPUT_TRANSFORM_FLIPPED_270;
+            item->updateBounds();
         }
     }
 
@@ -114,13 +265,31 @@ namespace LWS::internal
             if (Output* item = manager.findOutput(output); item != nullptr)
             {
                 item->description.pixelSize = {width, height};
-                item->updateLogicalSize();
+                item->updateBounds();
                 item->description.displayFrequency = refresh > 0 ? static_cast<uint32_t>(refresh / 1000) : 0;
             }
         }
     }
 
-    void WaylandOutputManager::outputDone(void*, wl_output*) {}
+    void WaylandOutputManager::outputDone(void* data, wl_output* output)
+    {
+        auto& manager = *static_cast<WaylandOutputManager*>(data);
+        if (Output* item = manager.findOutput(output); item != nullptr)
+        {
+            if (IsAuthoritativeWaylandOutputCompletion(item->logicalOutput != nullptr,
+                                                       manager.fLogicalOutputManagerVersion,
+                                                       WaylandOutputCompletion::Core))
+                manager.publishIfChanged(*item);
+        }
+    }
+
+    void WaylandOutputManager::publishIfChanged(Output& output)
+    {
+        if (output.publishedDescription && SameMonitor(*output.publishedDescription, output.description))
+            return;
+        output.publishedDescription = output.description;
+        fPlatform.outputChanged(output.object, false);
+    }
 
     void WaylandOutputManager::outputScale(void* data, wl_output* output, int32_t factor)
     {
@@ -128,12 +297,7 @@ namespace LWS::internal
         if (Output* item = manager.findOutput(output); item != nullptr)
         {
             item->scale = std::max(factor, 1);
-            item->description.contentScale = {static_cast<double>(item->scale), static_cast<double>(item->scale)};
-            if (item->description.pixelSize.x > 0 && item->description.pixelSize.y > 0)
-            {
-                item->updateLogicalSize();
-            }
-            manager.fPlatform.outputChanged(output, false);
+            item->updateBounds();
         }
     }
 
@@ -149,8 +313,17 @@ namespace LWS::internal
     void WaylandOutputManager::reset()
     {
         for (Output& output : fOutputs)
+        {
+            if (output.logicalOutput != nullptr)
+                zxdg_output_v1_destroy(output.logicalOutput);
             wl_output_destroy(output.object);
+        }
         fOutputs.clear();
+        if (fLogicalOutputManager != nullptr)
+            zxdg_output_manager_v1_destroy(fLogicalOutputManager);
+        fLogicalOutputManager = nullptr;
+        fLogicalOutputManagerName = 0;
+        fLogicalOutputManagerVersion = 0;
     }
 }  // namespace LWS::internal
 

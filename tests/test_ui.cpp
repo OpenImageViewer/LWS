@@ -1048,9 +1048,10 @@ TEST_CASE("Menu opening drags activate on release with an opt-out", "[ui][menu]"
     SECTION("capture keeps native child clicks in the menu session")
     {
         LWS::Window child(env.context);
-        REQUIRE(child.Create(
-                    {.parent = &env.window(), .position = LWS::Point{200, 200}, .clientSize = {100, 100}, .visible = true}) ==
-                LWS::Result::Success);
+        REQUIRE(child.Create({.parent = &env.window(),
+                              .position = LWS::Point{200, 200},
+                              .clientSize = {100, 100},
+                              .visible = true}) == LWS::Result::Success);
         open();
         REQUIRE(GetCapture() == Hwnd(env.window()));
         REQUIRE(env.host().Route({.kind = LWSUI::InputKind::Up, .x = heading.x + 3, .y = heading.y + 3}));
@@ -1256,6 +1257,65 @@ TEST_CASE("Menu dropdown rows activate, cascade, and reuse windows", "[ui][menu]
     REQUIRE(session.LevelCount() == 0);
     REQUIRE(session.LevelWindow(0) == nullptr);
     env.host().Update();
+}
+
+TEST_CASE("Context menus open in an owned popup and dispatch actions", "[ui][menu]")
+{
+    MenuEnvironment env;
+    unsigned selected = 0;
+    auto owner = std::make_unique<LWSUI::Button>("content");
+    auto* ownerPtr = owner.get();
+    auto root = std::make_unique<LWSUI::Panel>(std::move(owner));
+    auto* rootPtr = root.get();
+    env.host().SetRoot(std::move(root));
+    env.host().Update();
+    LWSUI::MenuItem item;
+    item.label = "Open";
+    item.action = [&] { ++selected; };
+
+    REQUIRE(env.host().ShowContextMenuPopup(*ownerPtr, {std::move(item)}, {40, 30}));
+    CHECK(env.host().HasContextMenu());
+    REQUIRE(env.host().HasOpenMenu());
+    auto& session = LWSUI::internal::MenuSessionAccess::Get(env.host());
+    REQUIRE(session.LevelCount() == 1);
+    REQUIRE(session.LevelWindow(0)->GetParent() == &env.window());
+    REQUIRE(session.Panel(0)->Count() == 1);
+    const auto row = session.Panel(0)->RowRect(0);
+    REQUIRE(session.PanelInput(0, {.kind = LWSUI::InputKind::Down, .x = row.x + 4, .y = row.y + 4}));
+    REQUIRE(session.PanelInput(0, {.kind = LWSUI::InputKind::Up, .x = row.x + 4, .y = row.y + 4}));
+    REQUIRE_FALSE(env.host().HasOpenMenu());
+    CHECK_FALSE(env.host().HasContextMenu());
+    REQUIRE(selected == 0);
+    env.host().Update();
+    REQUIRE(selected == 1);
+
+    LWSUI::MenuItem dismissItem;
+    dismissItem.label = "Dismiss";
+    REQUIRE(env.host().ShowContextMenuPopup(*ownerPtr, {std::move(dismissItem)}, {40, 30}));
+    REQUIRE(env.host().Route({.kind = LWSUI::InputKind::Down, .x = 600, .y = 400}));
+    REQUIRE_FALSE(env.host().HasOpenMenu());
+
+    LWSUI::MenuItem escapeItem;
+    escapeItem.label = "Escape";
+    REQUIRE(env.host().ShowContextMenuPopup(*ownerPtr, {std::move(escapeItem)}, {40, 30}));
+    CHECK(env.host().HasContextMenu());
+    REQUIRE(env.host().Route({.kind = LWSUI::InputKind::KeyDown, .key = LWS::KeyCode::Escape}));
+    REQUIRE_FALSE(env.host().HasOpenMenu());
+    CHECK_FALSE(env.host().HasContextMenu());
+
+    LWSUI::MenuItem closeItem;
+    closeItem.label = "Close by API";
+    REQUIRE(env.host().ShowContextMenuPopup(*ownerPtr, {std::move(closeItem)}, {40, 30}));
+    env.host().CloseContextMenu();
+    CHECK_FALSE(env.host().HasContextMenu());
+    CHECK_FALSE(env.host().HasOpenMenu());
+
+    LWSUI::MenuItem detachItem;
+    detachItem.label = "Close on owner detach";
+    REQUIRE(env.host().ShowContextMenuPopup(*ownerPtr, {std::move(detachItem)}, {40, 30}));
+    rootPtr->SetContent(std::make_unique<LWSUI::Label>("replacement"));
+    CHECK_FALSE(env.host().HasContextMenu());
+    CHECK_FALSE(env.host().HasOpenMenu());
 }
 
 TEST_CASE("Menu hover opens cascades on a delay", "[ui][menu]")

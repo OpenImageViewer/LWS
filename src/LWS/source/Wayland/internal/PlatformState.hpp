@@ -12,6 +12,7 @@
     #include "WindowFrame.hpp"
 
     #include <cstdint>
+    #include <string_view>
     #include <unordered_map>
     #include <vector>
 
@@ -25,6 +26,9 @@
     #ifdef LWS_HAS_CURSOR_SHAPE
         #include <cursor-shape-v1-client-protocol.h>
     #endif
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        #include <xdg-activation-v1-client-protocol.h>
+    #endif
 
 namespace LWS
 {
@@ -32,6 +36,7 @@ namespace LWS
 }
 struct xdg_toplevel_icon_manager_v1;
 struct wp_cursor_shape_manager_v1;
+struct xdg_activation_v1;
 
 namespace LWS::internal
 {
@@ -46,6 +51,7 @@ namespace LWS::internal
       public:
 
         explicit WaylandPlatformState(PlatformContext& context);
+        ~WaylandPlatformState() override;
 
         Result Initialize() override;
         void Shutdown() override;
@@ -55,6 +61,8 @@ namespace LWS::internal
         [[nodiscard]] Result Wake() override;
         void ClearWake() override;
         [[nodiscard]] bool Supports(PlatformFeature feature) const override;
+        [[nodiscard]] Result requestActivation(wl_surface* target);
+        [[nodiscard]] Result requestActivation(wl_surface* target, std::string_view activationToken);
         [[nodiscard]] bool IsKeyPressed(KeyCode key) const override;
         [[nodiscard]] bool IsKeyToggled(KeyCode key) const override;
         [[nodiscard]] Point GetMousePosition() const override;
@@ -74,13 +82,15 @@ namespace LWS::internal
         void unregisterWindow(wl_surface* surface);
         [[nodiscard]] const WaylandWindowRegistration* findWindowRegistration(wl_surface* surface) const;
         [[nodiscard]] WindowBackendWayland* findWindow(wl_surface* surface) const;
-        void applyCursor(WindowBackendWayland& window, CursorShape shape, bool visible);
+        void applyCursor(WindowBackendWayland& window, CursorShape shape, const Bitmap* bitmap, Point hotspot,
+                         bool visible);
         void outputChanged(wl_output* output, bool removed);
 
         [[nodiscard]] wl_display* display() const { return fDisplay; }
         [[nodiscard]] PlatformContext& context() const { return fContext; }
         [[nodiscard]] WaylandDataDeviceController& dataDevice() { return fDataDeviceController; }
         [[nodiscard]] uint32_t inputSerial() const { return fSeatController.inputSerial(); }
+        [[nodiscard]] wl_surface* inputSurface() const { return fSeatController.inputSurface(); }
         [[nodiscard]] bool hasKeyboardFocus() const { return fSeatController.hasKeyboardFocus(); }
         [[nodiscard]] xdg_toplevel_icon_manager_v1* iconManager() const { return fIconManager; }
         [[nodiscard]] const std::vector<int32_t>& iconSizes() const { return fIconSizes; }
@@ -110,7 +120,10 @@ namespace LWS::internal
                                    uint32_t version);
         static void registryGlobalRemove(void* data, wl_registry* registry, uint32_t name);
         static void shellPing(void* data, xdg_wm_base* shell, uint32_t serial);
-
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        struct ActivationRequest;
+        static void activationTokenDone(void* data, xdg_activation_token_v1* token, const char* activationToken);
+    #endif
         void releaseObjects();
         void selectSeat(uint32_t name, uint32_t version);
         void dispatchOnce(PlatformContext& context, int timeoutMilliseconds);
@@ -124,6 +137,11 @@ namespace LWS::internal
         wl_subcompositor* fSubcompositor = nullptr;
         wl_shm* fSharedMemory = nullptr;
         xdg_toplevel_icon_manager_v1* fIconManager = nullptr;
+    #ifdef LWS_HAS_XDG_ACTIVATION
+        xdg_activation_v1* fActivationManager = nullptr;
+        uint32_t fActivationGlobalName{};
+        std::vector<std::unique_ptr<ActivationRequest>> fActivationRequests;
+    #endif
         std::vector<int32_t> fIconSizes;
         xdg_wm_base* fShell = nullptr;
         zxdg_decoration_manager_v1* fDecorationManager = nullptr;

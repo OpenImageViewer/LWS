@@ -663,15 +663,15 @@ namespace LWSUI
             auto level = std::make_unique<Level>();
             level->window = std::make_unique<LWS::Window>(host_.Window().GetPlatformContext());
             // Coordinate tracking and dismissal before dispatching window-local input to the popup host.
-            auto listener = level->window->Listen([this, window = level->window.get()](const LWS::AnyEvent& event)
-            {
-                return OnLevelEvent(window, event) ? LWS::EventResponse::Handled : LWS::EventResponse::Unhandled;
-            });
+            auto listener = level->window->Listen(
+                [this, window = level->window.get()](const LWS::AnyEvent& event)
+                { return OnLevelEvent(window, event) ? LWS::EventResponse::Handled : LWS::EventResponse::Unhandled; });
             if (!listener)
                 return false;
             level->listener = std::move(*listener);
             level->host = std::make_unique<UIHost>(*level->window, host_.MenuPanelStyle());
-            level->error = level->host->OnError.Connect([this](const std::string& message) { host_.ReportError(message); });
+            level->error = level->host->OnError.Connect([this](const std::string& message)
+                                                        { host_.ReportError(message); });
             const auto size = InstallPanel(*level, items, first);
             if (!size)
                 return false;
@@ -680,8 +680,11 @@ namespace LWSUI
             config.title = NativeText("Menu");
             config.backgroundColor = level->host->Style().background;
             config.visible = true;
-            config.popupPlacement = LWS::PopupPlacement{anchor, gravity, {},
-                LWS::LogicalSize{Round(size->width), Round(size->height)}, true};
+            config.popupPlacement = LWS::PopupPlacement{anchor,
+                                                        gravity,
+                                                        {},
+                                                        LWS::LogicalSize{Round(size->width), Round(size->height)},
+                                                        true};
             if (level->window->Create(config) != LWS::Result::Success)
                 return false;
             level->host->Invalidate(true);
@@ -704,8 +707,7 @@ namespace LWSUI
             {
                 CloseDeepLevels(0);
                 const Rect anchor = TopMenuAnchor(barIndex);
-                CreateLevel(NoLevel, item.items, LWS::Point{Round(anchor.x), Round(anchor.y)},
-                            TopMenuGravity(), first);
+                CreateLevel(NoLevel, item.items, LWS::Point{Round(anchor.x), Round(anchor.y)}, TopMenuGravity(), first);
             }
         }
         bool MenuSession::ReplaceTopMenu(size_t barIndex, bool first)
@@ -723,8 +725,10 @@ namespace LWSUI
             if (!size)
                 return false;
             const auto anchor = TopMenuAnchor(barIndex);
-            return level.window->RequestPlacement({.position = LWS::Point{Round(anchor.x), Round(anchor.y)},
-                .clientSize = LWS::LogicalSize{Round(size->width), Round(size->height)}}) == LWS::Result::Success;
+            return level.window->RequestPlacement(
+                       {.position = LWS::Point{Round(anchor.x), Round(anchor.y)},
+                        .clientSize = LWS::LogicalSize{Round(size->width), Round(size->height)}}) ==
+                   LWS::Result::Success;
         }
         void MenuSession::SwitchTopMenu(int step)
         {
@@ -806,15 +810,35 @@ namespace LWSUI
             }
             auto action = item.action;
             auto* bar = host_.MainMenu();
-            if (!bar)
+            const auto handle = contextMenuOwner_ ? contextMenuOwner_ : bar ? bar->Handle() : ControlHandle{};
+            if (!handle)
             {
                 Close();
                 return;
             }
-            const auto handle = bar->Handle();
             Close();
             if (action)
                 host_.Post(handle, [action = std::move(action)](Control&) { action(); });
+        }
+
+        bool MenuSession::OpenContextMenu(Control& owner, std::vector<MenuItem> items, LWS::Point anchor)
+        {
+            Close();
+            contextMenuOwner_ = owner.Handle();
+            pointerNavigation_ = true;
+            active_ = true;
+            menuUsed_ = true;
+            if (CreateLevel(NoLevel, std::move(items), anchor, LWS::PopupGravity::DownRight, true))
+            {
+#ifdef LWS_HAS_WIN32_BACKEND
+                std::ignore = LWS::Win32::SetMouseCapture(host_.Window(), true);
+#endif
+                if (!levels_.empty())
+                    levels_.front()->host->Update();
+                return true;
+            }
+            Close();
+            return false;
         }
         void MenuSession::OnRowSelected(Level* level, std::optional<size_t> row)
         {
@@ -901,7 +925,12 @@ namespace LWSUI
             menuUsed_ = false;
             if (auto* bar = host_.MainMenu())
                 bar->ReleaseCapture();
+#ifdef LWS_HAS_WIN32_BACKEND
+            if (contextMenuOwner_)
+                std::ignore = LWS::Win32::SetMouseCapture(host_.Window(), false);
+#endif
             CloseDeepLevels(0);
+            contextMenuOwner_ = {};
             SetHot(-1);
             host_.Invalidate();
         }
@@ -1009,6 +1038,8 @@ namespace LWSUI
                 }
                 return true;
             }
+            if (contextMenuOwner_ && (input.key == K::Left || input.key == K::Right))
+                return true;
             if (input.key == K::Left || input.key == K::Right)
             {
                 auto* panel = levels_.back()->panel;
@@ -1033,8 +1064,26 @@ namespace LWSUI
         bool MenuSession::PointerInput(const Input& input)
         {
             auto* bar = host_.MainMenu();
-            if (!bar || !PointerKind(input.kind))
+            if (!PointerKind(input.kind))
                 return false;
+            if (contextMenuOwner_ && (!bar || !bar->Visible() || !bar->Enabled()))
+            {
+                if (input.kind == InputKind::Down)
+                {
+                    Close();
+                    return true;
+                }
+                return false;
+            }
+            if (!bar)
+            {
+                if (contextMenuOwner_ && input.kind == InputKind::Down)
+                {
+                    Close();
+                    return true;
+                }
+                return false;
+            }
             if (bar->HitContent(input.x, input.y))
                 return false;
             const bool overBar = bar->Bounds().Contains(input.x, input.y);
@@ -1145,14 +1194,31 @@ namespace LWSUI
         bool MenuSession::OnInput(const Input& input)
         {
             auto* bar = host_.MainMenu();
-            if (!bar)
-                return false;
-            if (!bar->Visible() || !bar->Enabled())
+            const bool menuBarAvailable = bar && bar->Visible() && bar->Enabled();
+            if (contextMenuOwner_ || !menuBarAvailable)
             {
-                if (active_) Close();
-                return false;
+                if (!contextMenuOwner_)
+                {
+                    if (active_)
+                        Close();
+                    return false;
+                }
+                if (input.kind == InputKind::KeyDown)
+                {
+                    pointerNavigation_ = false;
+                    return KeyDown(input);
+                }
+                if (input.kind == InputKind::Text && active_)
+                    return true;
+                if (input.kind == InputKind::Up && input.button == LWS::MouseButton::Right)
+                    return true;
+#ifndef LWS_HAS_WIN32_BACKEND
+                if (input.kind == InputKind::Down)
+                    Close();
+                return PointerKind(input.kind);
+#endif
             }
-            if (active_ && bar->orientation != orientationAtOpen_)
+            if (!contextMenuOwner_ && active_ && bar->orientation != orientationAtOpen_)
                 Close();
             if (input.kind == InputKind::KeyDown)
             {
@@ -1209,6 +1275,12 @@ namespace LWSUI
                 }
             }
 #endif
+            if (contextMenuOwner_)
+            {
+                if (input.kind == InputKind::Down)
+                    Close();
+                return PointerKind(input.kind);
+            }
             if (input.kind == InputKind::Move || input.kind == InputKind::Down)
             {
                 pointerNavigation_ = true;
@@ -1233,19 +1305,27 @@ namespace LWSUI
         void MenuSession::FocusLost()
         {
             auto* bar = host_.MainMenu();
-            if (!bar || host_.Window().GetPlatformContext().GetBackendId() != LWS::BackendId::Wayland)
+            if (host_.Window().GetPlatformContext().GetBackendId() != LWS::BackendId::Wayland)
+            {
+                Close();
+                return;
+            }
+            const auto owner = bar ? bar->Handle() : contextMenuOwner_;
+            if (!owner)
             {
                 Close();
                 return;
             }
             // Wayland sends leave/enter for focus transfers within the popup chain. Decide after
             // the event batch, when the destination is known, including keyboard-opened popups.
-            host_.Post(bar->Handle(), [this](Control&)
-            {
-                if (!host_.Window().HasKeyboardFocus() &&
-                    std::ranges::none_of(levels_, [](const auto& level) { return level->window->HasKeyboardFocus(); }))
-                    Close();
-            });
+            host_.Post(owner,
+                       [this](Control&)
+                       {
+                           if (!host_.Window().HasKeyboardFocus() &&
+                               std::ranges::none_of(levels_, [](const auto& level)
+                                                    { return level->window->HasKeyboardFocus(); }))
+                               Close();
+                       });
         }
         void MenuSession::CaptureLost()
         {
@@ -1263,6 +1343,8 @@ namespace LWSUI
         {
             if (level >= levels_.size())
                 return false;
+            if (contextMenuOwner_ && input.kind == InputKind::Up && input.button == LWS::MouseButton::Right)
+                return true;
             if (input.kind == InputKind::Move || input.kind == InputKind::Down)
             {
                 pointerNavigation_ = true;

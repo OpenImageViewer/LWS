@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace LWS
 {
@@ -89,7 +90,8 @@ namespace LWS
             [[nodiscard]] virtual WindowShowState getDisplayState() const = 0;
             virtual void setTitle(const string_type& title) = 0;
             [[nodiscard]] virtual string_type getTitle() const = 0;
-            [[nodiscard]] virtual Result setWindowIcon(std::shared_ptr<const Bitmap> icon, bool reuseResource = false) = 0;
+            [[nodiscard]] virtual Result setWindowIcon(std::shared_ptr<const Bitmap> icon,
+                                                       bool reuseResource = false) = 0;
             virtual void setPosition(Point position) = 0;
             [[nodiscard]] virtual Point getPosition() const = 0;
             [[nodiscard]] virtual std::expected<Rect, Result> getScreenBounds() const
@@ -111,7 +113,11 @@ namespace LWS
             virtual void releaseSnappingAttachments() {}
             virtual void setWindowStyles(WindowStyle styles) = 0;
             [[nodiscard]] virtual WindowStyle getWindowStyles() const = 0;
-            virtual void setForeground() = 0;
+            [[nodiscard]] virtual Result requestActivation() = 0;
+            [[nodiscard]] virtual Result requestActivation(std::string_view activationToken)
+            {
+                return activationToken.empty() ? requestActivation() : Result::NotSupported;
+            }
             [[nodiscard]] virtual bool isInFocus() const = 0;
             virtual void setAlwaysOnTop(bool onTop) = 0;
             [[nodiscard]] virtual bool getAlwaysOnTop() const = 0;
@@ -132,6 +138,7 @@ namespace LWS
             [[nodiscard]] virtual Result enableDragAndDrop(bool enable) = 0;
             [[nodiscard]] virtual Result beginFileDrag(const std::filesystem::path&,
                                                        const internal::DragPreview* preview) = 0;
+            [[nodiscard]] virtual Result repositionPopup(const PopupPlacement&) { return Result::NotSupported; }
             [[nodiscard]] virtual Result presentBitmap(const BitmapBuffer&) { return Result::NotSupported; }
             [[nodiscard]] virtual Handle getHandle() const = 0;
             [[nodiscard]] virtual BackendId backend() const = 0;

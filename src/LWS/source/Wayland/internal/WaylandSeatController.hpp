@@ -38,11 +38,14 @@ namespace LWS::internal
         [[nodiscard]] wl_pointer* pointer() const { return fPointer; }
         [[nodiscard]] uint32_t pointerButtonSerial() const { return fPointerButtonSerial; }
         [[nodiscard]] uint32_t inputSerial() const { return fInputSerial; }
+        [[nodiscard]] wl_surface* inputSurface() const { return fInputSurface; }
         [[nodiscard]] bool hasKeyboardFocus() const { return fKeyboardSurface != nullptr; }
         [[nodiscard]] Point pointerPosition() const { return fPointerPosition; }
         [[nodiscard]] bool isKeyPressed(KeyCode key) const;
+        [[nodiscard]] bool isKeyToggled(KeyCode key) const;
         [[nodiscard]] int pollDescriptor() const { return fKeyRepeatDescriptor; }
-        void applyCursor(WindowBackendWayland& window, CursorShape shape, bool visible);
+        void applyCursor(WindowBackendWayland& window, CursorShape shape, const Bitmap* bitmap, Point hotspot,
+                         bool visible);
         void dispatchKeyRepeats();
         void windowRemoved(WindowBackendWayland& window);
         void reset();
@@ -109,11 +112,15 @@ namespace LWS::internal
         xkb_compose_state* fComposeState{};
         WaylandCursorController fCursorController;
         WindowBackendWayland* fPointerWindow = nullptr;
+        wl_surface* fPointerSurface = nullptr;
         WaylandSurfaceRole fPointerSurfaceRole = WaylandSurfaceRole::Content;
         WindowBackendWayland* fKeyboardWindow = nullptr;
         wl_surface* fKeyboardSurface = nullptr;
         uint32_t fPointerButtonSerial = 0;
         uint32_t fInputSerial = 0;
+        wl_surface* fInputSurface = nullptr;
+        WindowBackendWayland* fInputWindow = nullptr;
+        bool fInputFromKeyboard = false;
         uint32_t fPointerEnterSerial = 0;
         Point fPointerPosition{};
         WheelDeltaFrame fPointerWheelFrame;

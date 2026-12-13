@@ -12,6 +12,7 @@
     #include <LWS/source/Wayland/internal/KeyCodeLinux.hpp>
     #include <LWS/source/Wayland/internal/WindowBackendWayland.hpp>
     #include <LWS/source/internal/WindowBackendAccess.hpp>
+    #include <xkbcommon/xkbcommon-names.h>
     #include <sys/mman.h>
     #include <unistd.h>
     #include <cstring>
@@ -77,6 +78,15 @@ namespace LWS::internal
             };
             load(WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1);
             REQUIRE(seat.fXkbState);
+            const auto capsLockModifier = xkb_keymap_mod_get_index(seat.fXkbKeymap, XKB_MOD_NAME_CAPS);
+            REQUIRE(capsLockModifier != XKB_MOD_INVALID);
+            const xkb_mod_mask_t capsLockMask = xkb_mod_mask_t{1} << capsLockModifier;
+            REQUIRE_FALSE(seat.isKeyToggled(KeyCode::CapsLock));
+            xkb_state_update_mask(seat.fXkbState, 0, 0, capsLockMask, 0, 0, 0);
+            REQUIRE(seat.isKeyToggled(KeyCode::CapsLock));
+            REQUIRE_FALSE(seat.isKeyToggled(KeyCode::A));
+            xkb_state_update_mask(seat.fXkbState, 0, 0, 0, 0, 0, 0);
+            REQUIRE_FALSE(seat.isKeyToggled(KeyCode::CapsLock));
             seat.fKeyboardWindow = &backend;
             std::string text;
             auto listener = owner.Listen(
@@ -413,7 +423,7 @@ TEST_CASE("Wayland emits portable coherent metric events", "[window][event][wayl
     REQUIRE(window.GetClientAreaMetrics().pixels.has_value());
 }
 
-TEST_CASE("Wayland custom cursors fail without changing standard selection", "[cursor][wayland]")
+TEST_CASE("Wayland accepts a custom cursor before pointer focus", "[cursor][wayland]")
 {
     LWS::PlatformContext context;
     Initialize(context);
@@ -422,7 +432,8 @@ TEST_CASE("Wayland custom cursors fail without changing standard selection", "[c
     const std::array<std::byte, 4> pixel{};
     auto custom = LWS::Cursor::FromBitmap({.pixels = pixel, .width = 1, .height = 1, .rowPitch = 4}, {0, 0});
     REQUIRE(custom.has_value());
-    REQUIRE(window.SetMouseCursor(*custom) == LWS::Result::NotSupported);
+    REQUIRE(window.SetMouseCursor(*custom) == LWS::Result::Success);
+    REQUIRE(window.SetMouseCursor(LWS::Cursor::FromShape(LWS::CursorShape::Hand)) == LWS::Result::Success);
 }
 
 TEST_CASE("Wayland task wake executes FIFO", "[platform][task][wayland]")

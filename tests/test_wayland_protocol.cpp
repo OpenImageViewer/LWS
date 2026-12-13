@@ -5,6 +5,7 @@
     #include <LWS/Window.hpp>
     #ifdef LWS_TEST_UI
         #include <LWSUI/UIHost.hpp>
+        #include <LWSUI/Primitives.hpp>
         #include "source/MenuHost.hpp"
     #endif
     #include <LWS/source/internal/WindowBackendAccess.hpp>
@@ -21,6 +22,12 @@
     #include <test-XDG_SHELL-server.h>
     #include <test-FRACTIONAL_SCALE-server.h>
     #include <test-VIEWPORTER-server.h>
+    #ifdef LWS_TEST_XDG_ACTIVATION
+        #include <test-XDG_ACTIVATION-server.h>
+    #endif
+    #ifdef LWS_TEST_CURSOR_SHAPE
+        #include <cursor-shape-v1-client-protocol.h>
+    #endif
     #include <pointer-constraints-client-protocol.h>
     #include <relative-pointer-client-protocol.h>
     #include <algorithm>
@@ -63,6 +70,7 @@ namespace
             wl_resource* toplevel{};
             wl_resource* fractional{};
             wl_resource* buffer{};
+            wl_resource* lastCommittedBuffer{};
             int bufferScale{1};
             int32_t attachX{}, attachY{};
             bool configured{};
@@ -74,7 +82,8 @@ namespace
             std::vector<uint32_t> submittedBuffers;
             std::vector<std::string> stateRequests;
             uint32_t moveSerial{}, moveSeat{};
-            unsigned moves{}, restoreRequests{};
+            uint32_t resizeSerial{}, resizeSeat{}, resizeEdge{};
+            unsigned moves{}, resizes{}, restoreRequests{};
             wl_resource* popup{};
             wl_resource* popupParent{};
             LWS::Size popupSize{};
@@ -82,10 +91,13 @@ namespace
             uint32_t popupAnchor{}, popupGravity{}, popupConstraintAdjustment{};
             int32_t popupOffsetX{}, popupOffsetY{};
             unsigned popupGrabs{};
+            unsigned popupRepositionRequests{};
             uint32_t popupGrabSerial{}, popupGrabSeat{};
+            uint32_t popupRepositionToken{};
             bool popupDestroyed{};
         };
-        ProtocolServer(bool fractional = false, bool hostFrame = false, bool seatFeatures = false)
+        ProtocolServer(bool fractional = false, bool hostFrame = false, bool seatFeatures = false,
+                       uint32_t shellVersion = 1, bool activation = false, bool cursorShape = false)
         {
             if (const auto* value = std::getenv("WAYLAND_DISPLAY"))
                 oldDisplay_ = value;
@@ -104,8 +116,16 @@ namespace
                 throw std::runtime_error("private Wayland display");
             wl_display_init_shm(display_);
             wl_global_create(display_, &wl_compositor_interface, 4, this, BindCompositor);
-            wl_global_create(display_, &xdg_wm_base_interface, 1, this, BindShell);
+            wl_global_create(display_, &xdg_wm_base_interface, shellVersion, this, BindShell);
             wl_global_create(display_, &wl_output_interface, 2, this, BindOutput);
+    #ifdef LWS_TEST_XDG_ACTIVATION
+            if (activation)
+                wl_global_create(display_, &xdg_activation_v1_interface, 1, this, BindActivation);
+    #endif
+    #ifdef LWS_TEST_CURSOR_SHAPE
+            if (cursorShape)
+                wl_global_create(display_, &wp_cursor_shape_manager_v1_interface, 1, this, BindCursorShapeManager);
+    #endif
             if (seatFeatures)
             {
                 wl_global_create(display_, &wl_data_device_manager_interface, 3, this, BindDataDeviceManager);
@@ -200,6 +220,10 @@ namespace
             wl_pointer_send_enter(seats.at(seat)->pointers.at(0), serial, surfaces.at(surface)->surface,
                                   wl_fixed_from_int(10), wl_fixed_from_int(12));
         }
+        void Motion(size_t seat, int32_t x, int32_t y)
+        {
+            wl_pointer_send_motion(seats.at(seat)->pointers.at(0), 101, wl_fixed_from_int(x), wl_fixed_from_int(y));
+        }
         void Leave(size_t seat, uint32_t surface, uint32_t serial)
         {
             wl_pointer_send_leave(seats.at(seat)->pointers.at(0), serial, surfaces.at(surface)->surface);
@@ -216,12 +240,24 @@ namespace
             if (popup.popup != nullptr)
                 xdg_popup_send_popup_done(popup.popup);
         }
-        void EnterOutput(uint32_t surface) { wl_surface_send_enter(surfaces.at(surface)->surface, outputs_.at(0)); }
+        void AddOutput() { wl_global_create(display_, &wl_output_interface, 2, this, BindOutput); }
+        void EnterOutput(uint32_t surface, size_t output = 0)
+        {
+            wl_surface_send_enter(surfaces.at(surface)->surface, outputs_.at(output));
+        }
         void Scale(int scale)
         {
             for (auto* output : outputs_)
             {
                 wl_output_send_scale(output, scale);
+                wl_output_send_done(output);
+            }
+        }
+        void Mode(int width, int height)
+        {
+            for (auto* output : outputs_)
+            {
+                wl_output_send_mode(output, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, 60000);
                 wl_output_send_done(output);
             }
         }
@@ -297,6 +333,19 @@ namespace
         unsigned cursorRequests{};
         uint32_t cursorSerial{};
         bool cursorHidden{};
+        wl_resource* cursorSurface{};
+        int32_t cursorHotspotX{}, cursorHotspotY{};
+    #ifdef LWS_TEST_CURSOR_SHAPE
+        unsigned cursorShapeRequests{};
+        uint32_t cursorShapeSerial{}, cursorShape{};
+    #endif
+    #ifdef LWS_TEST_XDG_ACTIVATION
+        unsigned activationTokenRequests{}, activationRequests{};
+        uint32_t activationSerial{};
+        wl_resource* activationSeat{};
+        wl_resource* activationInputSurface{};
+        wl_resource* activationTargetSurface{};
+    #endif
 
       private:
 
@@ -309,6 +358,100 @@ namespace
         };
 
         static void Destroy(wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
+    #ifdef LWS_TEST_CURSOR_SHAPE
+        static void BindCursorShapeManager(wl_client* client, void* data, uint32_t version, uint32_t id)
+        {
+            auto& server = *static_cast<ProtocolServer*>(data);
+            auto* manager = wl_resource_create(client, &wp_cursor_shape_manager_v1_interface, std::min(version, 1U),
+                                               id);
+            struct ManagerImplementation
+            {
+                void (*destroy)(wl_client*, wl_resource*);
+                void (*getPointer)(wl_client*, wl_resource*, uint32_t, wl_resource*);
+            };
+            static const ManagerImplementation managerImplementation{
+                .destroy = Destroy,
+                .getPointer = [](wl_client* client, wl_resource* manager, uint32_t id, wl_resource*)
+                {
+                    auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(manager));
+                    auto* device = wl_resource_create(client, &wp_cursor_shape_device_v1_interface, 1, id);
+                    struct DeviceImplementation
+                    {
+                        void (*destroy)(wl_client*, wl_resource*);
+                        void (*setShape)(wl_client*, wl_resource*, uint32_t, uint32_t);
+                    };
+                    static const DeviceImplementation deviceImplementation{
+                        .destroy = Destroy,
+                        .setShape = [](wl_client*, wl_resource* resource, uint32_t serial, uint32_t shape)
+                        {
+                            auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(resource));
+                            ++server.cursorShapeRequests;
+                            server.cursorShapeSerial = serial;
+                            server.cursorShape = shape;
+                        }};
+                    wl_resource_set_implementation(device, &deviceImplementation, &server, nullptr);
+                }};
+            wl_resource_set_implementation(manager, &managerImplementation, &server, nullptr);
+        }
+    #endif
+    #ifdef LWS_TEST_XDG_ACTIVATION
+        static void BindActivation(wl_client* client, void* data, uint32_t version, uint32_t id)
+        {
+            auto& server = *static_cast<ProtocolServer*>(data);
+            auto* manager = wl_resource_create(client, &xdg_activation_v1_interface, version, id);
+            struct TokenState
+            {
+                ProtocolServer& server;
+                uint32_t serial{};
+                wl_resource* seat{};
+                wl_resource* surface{};
+            };
+            static const struct xdg_activation_token_v1_interface token{
+                .set_serial =
+                    [](wl_client*, wl_resource* resource, uint32_t serial, wl_resource* seat)
+                {
+                    auto& state = *static_cast<TokenState*>(wl_resource_get_user_data(resource));
+                    state.serial = serial;
+                    state.seat = seat;
+                },
+                .set_app_id = [](wl_client*, wl_resource*, const char*) {},
+                .set_surface = [](wl_client*, wl_resource* resource, wl_resource* surface)
+                { static_cast<TokenState*>(wl_resource_get_user_data(resource))->surface = surface; },
+                .commit =
+                    [](wl_client*, wl_resource* resource)
+                {
+                    auto& state = *static_cast<TokenState*>(wl_resource_get_user_data(resource));
+                    ++state.server.activationTokenRequests;
+                    state.server.activationSerial = state.serial;
+                    state.server.activationSeat = state.seat;
+                    state.server.activationInputSurface = state.surface;
+                    xdg_activation_token_v1_send_done(resource, "test-activation-token");
+                },
+                .destroy = Destroy,
+            };
+            static const struct xdg_activation_v1_interface implementation{
+                .destroy = Destroy,
+                .get_activation_token =
+                    [](wl_client* client, wl_resource* resource, uint32_t tokenId)
+                {
+                    auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(resource));
+                    auto* tokenResource = wl_resource_create(client, &xdg_activation_token_v1_interface, 1, tokenId);
+                    auto* state = new TokenState{server};
+                    wl_resource_set_implementation(
+                        tokenResource, &token, state, [](wl_resource* tokenResource)
+                        { delete static_cast<TokenState*>(wl_resource_get_user_data(tokenResource)); });
+                },
+                .activate =
+                    [](wl_client*, wl_resource* resource, const char*, wl_resource* surface)
+                {
+                    auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(resource));
+                    ++server.activationRequests;
+                    server.activationTargetSurface = surface;
+                },
+            };
+            wl_resource_set_implementation(manager, &implementation, &server, nullptr);
+        }
+    #endif
         static void BindPointerConstraints(wl_client* client, void*, uint32_t version, uint32_t id)
         {
             auto* manager = wl_resource_create(client, &zwp_pointer_constraints_v1_interface, version, id);
@@ -367,8 +510,9 @@ namespace
                     auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(manager));
                     auto* device = wl_resource_create(client, &wl_data_device_interface, 3, id);
                     static const struct wl_data_device_interface deviceImplementation{
-                        .start_drag = [](wl_client*, wl_resource* device, wl_resource* source, wl_resource* origin,
-                                         wl_resource* icon, uint32_t serial)
+                        .start_drag =
+                            [](wl_client*, wl_resource* device, wl_resource* source, wl_resource* origin,
+                               wl_resource* icon, uint32_t serial)
                         {
                             auto& server = *static_cast<ProtocolServer*>(wl_resource_get_user_data(device));
                             server.outgoingDragSource = source;
@@ -426,13 +570,16 @@ namespace
                                                        wl_resource_get_version(seatResource), id);
                     static const struct wl_pointer_interface impl{
                         .set_cursor =
-                            [](wl_client*, wl_resource* resource, uint32_t serial, wl_resource* surface, int32_t,
-                               int32_t)
+                            [](wl_client*, wl_resource* resource, uint32_t serial, wl_resource* surface,
+                               int32_t hotspotX, int32_t hotspotY)
                         {
                             auto& server = *static_cast<Seat*>(wl_resource_get_user_data(resource))->server;
                             ++server.cursorRequests;
                             server.cursorSerial = serial;
                             server.cursorHidden = surface == nullptr;
+                            server.cursorSurface = surface;
+                            server.cursorHotspotX = hotspotX;
+                            server.cursorHotspotY = hotspotY;
                         },
                         .release = Destroy};
                     seat.pointers.push_back(pointer);
@@ -513,7 +660,8 @@ namespace
                                                           wl_resource_get_version(compositor), id);
                     static const struct wl_surface_interface impl{
                         .destroy = Destroy,
-                        .attach = [](wl_client*, wl_resource* resource, wl_resource* buffer, int32_t x, int32_t y)
+                        .attach =
+                            [](wl_client*, wl_resource* resource, wl_resource* buffer, int32_t x, int32_t y)
                         {
                             auto& surface = *static_cast<Surface*>(wl_resource_get_user_data(resource));
                             surface.buffer = buffer;
@@ -558,6 +706,7 @@ namespace
                             }
                             if (surface.buffer)
                             {
+                                surface.lastCommittedBuffer = surface.buffer;
                                 surface.submittedBuffers.push_back(wl_resource_get_id(surface.buffer));
                                 if (surface.holdBuffers)
                                     surface.heldBuffers.push_back(surface.buffer);
@@ -597,9 +746,11 @@ namespace
             static const struct xdg_wm_base_interface impl{
                 .destroy = Destroy,
                 .create_positioner =
-                    [](wl_client* client, wl_resource*, uint32_t id)
+                    [](wl_client* client, wl_resource* shell, uint32_t id)
                 {
-                    auto* positioner = wl_resource_create(client, &xdg_positioner_interface, 1, id);
+                    auto* positioner = wl_resource_create(
+                        client, &xdg_positioner_interface,
+                        std::min(wl_resource_get_version(shell), xdg_positioner_interface.version), id);
                     auto* state = new Positioner{};
                     static const struct xdg_positioner_interface placement{
                         .destroy = Destroy,
@@ -644,10 +795,12 @@ namespace
                         { delete static_cast<Positioner*>(wl_resource_get_user_data(resource)); });
                 },
                 .get_xdg_surface =
-                    [](wl_client* client, wl_resource*, uint32_t id, wl_resource* native)
+                    [](wl_client* client, wl_resource* base, uint32_t id, wl_resource* native)
                 {
                     auto& surface = *static_cast<Surface*>(wl_resource_get_user_data(native));
-                    surface.shell = wl_resource_create(client, &xdg_surface_interface, 1, id);
+                    surface.shell = wl_resource_create(
+                        client, &xdg_surface_interface,
+                        std::min(wl_resource_get_version(base), xdg_surface_interface.version), id);
                     static const struct xdg_surface_interface shell{
                         .destroy =
                             [](wl_client*, wl_resource* resource)
@@ -667,7 +820,9 @@ namespace
                             surface.title.clear();
                             surface.appId.clear();
                             surface.minimum = surface.maximum = {};
-                            surface.toplevel = wl_resource_create(client, &xdg_toplevel_interface, 1, id);
+                            surface.toplevel = wl_resource_create(
+                                client, &xdg_toplevel_interface,
+                                std::min(wl_resource_get_version(resource), xdg_toplevel_interface.version), id);
                             static const struct xdg_toplevel_interface top{
                                 .destroy =
                                     [](wl_client*, wl_resource* resource)
@@ -691,7 +846,16 @@ namespace
                                     surface.moveSeat = wl_resource_get_id(seat);
                                     ++surface.moves;
                                 },
-                                .resize = nullptr,
+                                .resize =
+                                    [](wl_client*, wl_resource* resource, wl_resource* seat, uint32_t serial,
+                                       uint32_t edge)
+                                {
+                                    auto& surface = *static_cast<Surface*>(wl_resource_get_user_data(resource));
+                                    surface.resizeSerial = serial;
+                                    surface.resizeSeat = wl_resource_get_id(seat);
+                                    surface.resizeEdge = edge;
+                                    ++surface.resizes;
+                                },
                                 .set_max_size = [](wl_client*, wl_resource* resource, int32_t x, int32_t y)
                                 { static_cast<Surface*>(wl_resource_get_user_data(resource))->maximum = {x, y}; },
                                 .set_min_size = [](wl_client*, wl_resource* resource, int32_t x, int32_t y)
@@ -716,7 +880,12 @@ namespace
                                     static_cast<Surface*>(wl_resource_get_user_data(resource))
                                         ->stateRequests.push_back("windowed");
                                 },
-                                .set_minimized = [](wl_client*, wl_resource*) {}};
+                                .set_minimized =
+                                    [](wl_client*, wl_resource* resource)
+                                {
+                                    static_cast<Surface*>(wl_resource_get_user_data(resource))
+                                        ->stateRequests.push_back("minimized");
+                                }};
                             wl_resource_set_implementation(surface.toplevel, &top, &surface, nullptr);
                         },
                         .get_popup =
@@ -737,7 +906,9 @@ namespace
                             surface.popupOffsetX = placement.offsetX;
                             surface.popupOffsetY = placement.offsetY;
                             surface.configured = false;
-                            surface.popup = wl_resource_create(client, &xdg_popup_interface, 1, id);
+                            surface.popup = wl_resource_create(
+                                client, &xdg_popup_interface,
+                                std::min(wl_resource_get_version(resource), xdg_popup_interface.version), id);
                             static const struct xdg_popup_interface popup{
                                 .destroy =
                                     [](wl_client*, wl_resource* resource)
@@ -756,7 +927,28 @@ namespace
                                     surface.popupGrabSerial = serial;
                                     surface.popupGrabSeat = seat != nullptr ? wl_resource_get_id(seat) : 0;
                                 },
-                                .reposition = nullptr};
+                                .reposition =
+                                    [](wl_client*, wl_resource* resource, wl_resource* positioner, uint32_t token)
+                                {
+                                    auto& surface = *static_cast<Surface*>(wl_resource_get_user_data(resource));
+                                    const auto& placement = *static_cast<Positioner*>(
+                                        wl_resource_get_user_data(positioner));
+                                    surface.popupSize = {placement.width, placement.height};
+                                    surface.popupAnchorRectX = placement.anchorX;
+                                    surface.popupAnchorRectY = placement.anchorY;
+                                    surface.popupAnchorRectWidth = placement.anchorWidth;
+                                    surface.popupAnchorRectHeight = placement.anchorHeight;
+                                    surface.popupAnchor = placement.anchor;
+                                    surface.popupGravity = placement.gravity;
+                                    surface.popupConstraintAdjustment = placement.constraintAdjustment;
+                                    surface.popupOffsetX = placement.offsetX;
+                                    surface.popupOffsetY = placement.offsetY;
+                                    surface.popupRepositionToken = token;
+                                    ++surface.popupRepositionRequests;
+                                    xdg_popup_send_repositioned(resource, token);
+                                    xdg_popup_send_configure(resource, 0, 0, placement.width, placement.height);
+                                    xdg_surface_send_configure(surface.shell, 1000 + surface.popupRepositionRequests);
+                                }};
                             wl_resource_set_implementation(surface.popup, &popup, &surface, nullptr);
                         },
                         .set_window_geometry = [](wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {},
@@ -1364,8 +1556,8 @@ TEST_CASE("Wayland outgoing file drag exports a URI list and preview surface", "
     server.Settle(context);
 
     const std::array<std::byte, 16> previewPixels{};
-    const LWS::BitmapBuffer preview{previewPixels, LWS::BitmapPixelFormat::Bgra8Premultiplied,
-                                    LWS::BitmapRowOrder::TopDown, 2, 2, 8};
+    const LWS::BitmapBuffer preview{
+        previewPixels, LWS::BitmapPixelFormat::Bgra8Premultiplied, LWS::BitmapRowOrder::TopDown, 2, 2, 8};
     const bool withPreview = GENERATE(true, false);
     REQUIRE(window.BeginFileDrag("/tmp/a b.txt", withPreview ? &preview : nullptr,
                                  withPreview ? LWS::Point{1, 1} : LWS::Point{}) == LWS::Result::Success);
@@ -1384,11 +1576,7 @@ TEST_CASE("Wayland outgoing file drag exports a URI list and preview surface", "
 
     int pipeDescriptors[2];
     REQUIRE(pipe2(pipeDescriptors, O_NONBLOCK | O_CLOEXEC) == 0);
-    server.Invoke(
-        [&]
-        {
-            wl_data_source_send_send(server.outgoingDragSource, "text/uri-list", pipeDescriptors[1]);
-        });
+    server.Invoke([&] { wl_data_source_send_send(server.outgoingDragSource, "text/uri-list", pipeDescriptors[1]); });
     close(pipeDescriptors[1]);
     server.Settle(context);
     std::ignore = context.ProcessMessages();
@@ -1423,8 +1611,8 @@ TEST_CASE("Wayland file drag can restart after cancellation before preview buffe
     server.Settle(context);
 
     const std::array<std::byte, 16> previewPixels{};
-    const LWS::BitmapBuffer preview{previewPixels, LWS::BitmapPixelFormat::Bgra8Premultiplied,
-                                    LWS::BitmapRowOrder::TopDown, 2, 2, 8};
+    const LWS::BitmapBuffer preview{
+        previewPixels, LWS::BitmapPixelFormat::Bgra8Premultiplied, LWS::BitmapRowOrder::TopDown, 2, 2, 8};
     REQUIRE(window.BeginFileDrag("/tmp/first.txt", &preview, {1, 1}) == LWS::Result::Success);
     server.Settle(context);
     const auto firstSource = server.outgoingDragSource;
@@ -1581,6 +1769,50 @@ TEST_CASE("Wayland cursor selection stays local through focus and capability tra
     server.Invoke([&] { server.Enter(0, b, 99); });
     server.Settle(context);
     REQUIRE(second.IsMouseInClientRect());
+    constexpr std::array<std::byte, 4> cursorPixel{std::byte{0x33}, std::byte{0x22}, std::byte{0x11}, std::byte{0xff}};
+    const auto customCursor = LWS::Cursor::FromBitmap({.pixels = cursorPixel, .width = 1, .height = 1, .rowPitch = 4},
+                                                      {0, 0});
+    REQUIRE(customCursor.has_value());
+    unsigned cursorRequestsBeforeCustom{}, cursorRequestsAfterCustom{};
+    server.Invoke([&] { cursorRequestsBeforeCustom = server.cursorRequests; });
+    REQUIRE(second.SetMouseCursor(*customCursor) == LWS::Result::Success);
+    server.Settle(context);
+    bool customBufferAttached = false;
+    bool customCursorSelected = false;
+    bool cursorHasSharedBuffer = false;
+    int cursorBufferWidth = 0, cursorBufferHeight = 0;
+    std::array<uint8_t, 4> cursorBufferPixel{};
+    server.Invoke(
+        [&]
+        {
+            cursorRequestsAfterCustom = server.cursorRequests;
+            customCursorSelected = server.cursorSurface != nullptr && !server.cursorHidden;
+            if (server.cursorSurface != nullptr)
+            {
+                const auto& cursorSurface = *static_cast<ProtocolServer::Surface*>(
+                    wl_resource_get_user_data(server.cursorSurface));
+                if (wl_shm_buffer* buffer = wl_shm_buffer_get(cursorSurface.lastCommittedBuffer); buffer != nullptr)
+                {
+                    cursorHasSharedBuffer = true;
+                    wl_shm_buffer_begin_access(buffer);
+                    const auto* pixel = static_cast<const uint8_t*>(wl_shm_buffer_get_data(buffer));
+                    cursorBufferWidth = wl_shm_buffer_get_width(buffer);
+                    cursorBufferHeight = wl_shm_buffer_get_height(buffer);
+                    std::copy_n(pixel, cursorBufferPixel.size(), cursorBufferPixel.begin());
+                    customBufferAttached = cursorBufferWidth == 1 && cursorBufferHeight == 1 &&
+                                           cursorBufferPixel == std::array<uint8_t, 4>{0x33, 0x22, 0x11, 0xff};
+                    wl_shm_buffer_end_access(buffer);
+                }
+            }
+        });
+    REQUIRE(cursorRequestsAfterCustom > cursorRequestsBeforeCustom);
+    REQUIRE(customCursorSelected);
+    INFO("shm=" << cursorHasSharedBuffer << ", size=" << cursorBufferWidth << "x" << cursorBufferHeight
+                << ", rgba=" << int(cursorBufferPixel[0]) << "," << int(cursorBufferPixel[1]) << ","
+                << int(cursorBufferPixel[2]) << "," << int(cursorBufferPixel[3]));
+    REQUIRE(customBufferAttached);
+    REQUIRE(second.SetMouseCursor(LWS::Cursor::FromShape(LWS::CursorShape::Arrow)) == LWS::Result::Success);
+    server.Settle(context);
     REQUIRE(second.SetMouseCursorVisible(false) == LWS::Result::Success);
     server.Settle(context);
     server.Invoke([&] { serial = server.cursorSerial; });
@@ -1615,6 +1847,250 @@ TEST_CASE("Wayland cursor selection stays local through focus and capability tra
     server.Settle(context);
     REQUIRE(second.IsMouseInClientRect());
     REQUIRE(motions == 2);
+}
+
+TEST_CASE("Wayland border hover overrides the viewer canvas cursor with a resize cursor",
+          "[wayland][protocol][cursor][resize]")
+{
+    #ifdef LWS_TEST_CURSOR_SHAPE
+    const bool useCursorShapeManager = GENERATE(false, true);
+    #else
+    constexpr bool useCursorShapeManager = false;
+    #endif
+    ProtocolServer server(false, true, false, 1, false, useCursorShapeManager);
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window window(context);
+    auto config = Config();
+    config.styles = LWS::WindowStyle::ResizableBorder;
+    config.visible = true;
+    REQUIRE(window.Create(config) == LWS::Result::Success);
+    LWS::Window canvas(context);
+    auto canvasConfig = Config();
+    canvasConfig.parent = &window;
+    canvasConfig.position = LWS::Point{0, 32};
+    canvasConfig.clientSize = LWS::LogicalSize{101, 19};
+    canvasConfig.visible = true;
+    REQUIRE(canvas.Create(canvasConfig) == LWS::Result::Success);
+    constexpr std::array<std::byte, 4> clientCursorPixel{std::byte{0x33}, std::byte{0x22}, std::byte{0x11},
+                                                         std::byte{0xff}};
+    const auto clientCursor = LWS::Cursor::FromBitmap(
+        {.pixels = clientCursorPixel, .width = 1, .height = 1, .rowPitch = 4}, {0, 0});
+    REQUIRE(clientCursor.has_value());
+    REQUIRE(window.SetMouseCursor(*clientCursor) == LWS::Result::Success);
+    REQUIRE(canvas.SetMouseCursor(*clientCursor) == LWS::Result::Success);
+    server.Settle(context);
+
+    const uint32_t surface = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*LWS::Wayland::GetSurface(window)));
+    const uint32_t canvasSurface = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*LWS::Wayland::GetSurface(canvas)));
+    wl_resource* clientCursorBuffer{};
+    bool clientCursorSurfaceCreated{};
+    int clientCursorWidth{}, clientCursorHeight{};
+    server.Invoke([&] { server.Enter(0, canvasSurface, 700); });
+    server.Settle(context);
+    server.Invoke(
+        [&]
+        {
+            clientCursorSurfaceCreated = server.cursorSurface != nullptr;
+            if (clientCursorSurfaceCreated)
+            {
+                clientCursorBuffer = static_cast<ProtocolServer::Surface*>(
+                                         wl_resource_get_user_data(server.cursorSurface))
+                                         ->lastCommittedBuffer;
+                if (wl_shm_buffer* buffer = wl_shm_buffer_get(clientCursorBuffer); buffer != nullptr)
+                {
+                    clientCursorWidth = wl_shm_buffer_get_width(buffer);
+                    clientCursorHeight = wl_shm_buffer_get_height(buffer);
+                }
+            }
+        });
+    REQUIRE(clientCursorSurfaceCreated);
+    REQUIRE(clientCursorBuffer != nullptr);
+
+    unsigned cursorRequestsBefore{}, cursorRequestsAfter{};
+    int resizeCursorWidth{}, resizeCursorHeight{};
+    unsigned shapeRequestsBefore{}, shapeRequestsAfter{};
+    uint32_t shapeSerial{}, shape{};
+    server.Invoke(
+        [&]
+        {
+            cursorRequestsBefore = server.cursorRequests;
+    #ifdef LWS_TEST_CURSOR_SHAPE
+            shapeRequestsBefore = server.cursorShapeRequests;
+    #endif
+        });
+    server.Invoke(
+        [&]
+        {
+            server.Leave(0, canvasSurface, 701);
+            wl_pointer_send_enter(server.seats[0]->pointers.at(0), 702, server.surfaces.at(surface)->surface,
+                                  wl_fixed_from_int(0), wl_fixed_from_int(40));
+        });
+    server.Settle(context);
+    server.Invoke(
+        [&]
+        {
+            cursorRequestsAfter = server.cursorRequests;
+    #ifdef LWS_TEST_CURSOR_SHAPE
+            shapeRequestsAfter = server.cursorShapeRequests;
+            shapeSerial = server.cursorShapeSerial;
+            shape = server.cursorShape;
+    #endif
+            if (server.cursorSurface != nullptr)
+            {
+                const auto* cursorSurface = static_cast<ProtocolServer::Surface*>(
+                    wl_resource_get_user_data(server.cursorSurface));
+                if (wl_shm_buffer* buffer = wl_shm_buffer_get(cursorSurface->lastCommittedBuffer); buffer != nullptr)
+                {
+                    resizeCursorWidth = wl_shm_buffer_get_width(buffer);
+                    resizeCursorHeight = wl_shm_buffer_get_height(buffer);
+                }
+            }
+        });
+
+    INFO("client cursor=" << clientCursorWidth << "x" << clientCursorHeight << " resize cursor=" << resizeCursorWidth
+                          << "x" << resizeCursorHeight << " requests=" << cursorRequestsBefore << "->"
+                          << cursorRequestsAfter);
+    if (useCursorShapeManager)
+    {
+        REQUIRE(shapeRequestsAfter > shapeRequestsBefore);
+        REQUIRE(shapeSerial == 702);
+        REQUIRE(shape == WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE);
+    }
+    else
+    {
+        REQUIRE(cursorRequestsAfter > cursorRequestsBefore);
+        REQUIRE((resizeCursorWidth != clientCursorWidth || resizeCursorHeight != clientCursorHeight));
+    }
+
+    server.Invoke([&] { server.Button(0, 701); });
+    server.Settle(context);
+    unsigned resizeRequests{};
+    uint32_t resizeEdge{};
+    server.Invoke(
+        [&]
+        {
+            const auto& native = *server.surfaces.at(surface);
+            resizeRequests = native.resizes;
+            resizeEdge = native.resizeEdge;
+        });
+    REQUIRE(resizeRequests == 1);
+    REQUIRE(resizeEdge == XDG_TOPLEVEL_RESIZE_EDGE_LEFT);
+}
+
+    #ifdef LWS_TEST_XDG_ACTIVATION
+TEST_CASE("Wayland activation forwards the matching input serial and source surface", "[wayland][protocol][activation]")
+{
+    ProtocolServer server(false, false, true, 1, true);
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window source(context);
+    LWS::Window target(context);
+    auto config = Config();
+    config.visible = true;
+    REQUIRE(source.Create(config) == LWS::Result::Success);
+    REQUIRE(target.Create(config) == LWS::Result::Success);
+    server.Settle(context);
+    const auto sourceSurface = LWS::Wayland::GetSurface(source);
+    const auto targetSurface = LWS::Wayland::GetSurface(target);
+    REQUIRE(sourceSurface.has_value());
+    REQUIRE(targetSurface.has_value());
+    const auto sourceId = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*sourceSurface));
+    const auto targetId = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*targetSurface));
+    server.Invoke(
+        [&]
+        {
+            server.Enter(0, sourceId, 900);
+            server.Button(0, 901);
+        });
+    server.Settle(context);
+
+    REQUIRE(context.Supports(LWS::PlatformFeature::ProgrammaticActivation).value());
+    REQUIRE(target.RequestActivation() == LWS::Result::Success);
+    server.Settle(context);
+
+    unsigned tokenRequests{}, activationRequests{};
+    uint32_t serial{};
+    wl_resource* activationSeat{};
+    wl_resource* inputSurface{};
+    wl_resource* sourceSurfaceResource{};
+    wl_resource* targetSurfaceResource{};
+    wl_resource* activatedSurface{};
+    server.Invoke(
+        [&]
+        {
+            tokenRequests = server.activationTokenRequests;
+            activationRequests = server.activationRequests;
+            serial = server.activationSerial;
+            activationSeat = server.activationSeat;
+            inputSurface = server.activationInputSurface;
+            sourceSurfaceResource = server.surfaces.at(sourceId)->surface;
+            targetSurfaceResource = server.surfaces.at(targetId)->surface;
+            activatedSurface = server.activationTargetSurface;
+        });
+    REQUIRE(tokenRequests == 1);
+    REQUIRE(activationRequests == 1);
+    REQUIRE(serial == 901);
+    REQUIRE(activationSeat != nullptr);
+    REQUIRE(inputSurface == sourceSurfaceResource);
+    REQUIRE(activatedSurface == targetSurfaceResource);
+}
+    #endif
+
+TEST_CASE("Wayland current monitor follows the surface output association", "[wayland][protocol][monitor]")
+{
+    ProtocolServer server;
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window window(context);
+    REQUIRE(window.Create(Config()) == LWS::Result::Success);
+    server.Settle(context);
+    unsigned monitorChanges{};
+    auto listener = window.Listen(
+        [&](const LWS::AnyEvent& event)
+        {
+            monitorChanges += std::holds_alternative<LWS::EventMonitorConfigurationChanged>(event);
+            return LWS::EventResponse::Unhandled;
+        });
+    REQUIRE(listener.has_value());
+    server.Invoke([&] { server.AddOutput(); });
+    server.Settle(context);
+    REQUIRE(context.RefreshMonitors() == LWS::Result::Success);
+    auto monitors = context.GetMonitors();
+    REQUIRE(monitors.has_value());
+    REQUIRE(monitors->size() == 2);
+    const auto surface = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*LWS::Wayland::GetSurface(window)));
+    monitorChanges = 0;
+    server.Invoke([&] { server.EnterOutput(surface, 1); });
+    server.Settle(context);
+    CHECK(monitorChanges > 0);
+    monitorChanges = 0;
+    const auto current = window.GetCurrentMonitorInfo();
+    REQUIRE(current.has_value());
+    REQUIRE(current->handle == monitors->at(1).handle);
+
+    server.Invoke([&] { server.Scale(2); });
+    server.Settle(context);
+    CHECK(monitorChanges > 0);
+    const auto updated = window.GetCurrentMonitorInfo();
+    REQUIRE(updated.has_value());
+    CHECK(updated->contentScale.x == 2.0);
+
+    monitorChanges = 0;
+    server.Invoke([&] { server.Scale(2); });
+    server.Settle(context);
+    CHECK(monitorChanges == 0);
+
+    monitorChanges = 0;
+    server.Invoke([&] { server.Mode(1920, 1080); });
+    server.Settle(context);
+    CHECK(monitorChanges > 0);
+    const auto resized = window.GetCurrentMonitorInfo();
+    REQUIRE(resized.has_value());
+    CHECK(resized->pixelSize.x == 1920);
+    CHECK(resized->pixelSize.y == 1080);
+    CHECK(resized->monitorRect.GetWidth() == 960);
+    CHECK(resized->monitorRect.GetHeight() == 540);
 }
 
 TEST_CASE("Wayland resize and scale wait for native configuration", "[wayland][protocol][metrics]")
@@ -1860,6 +2336,107 @@ TEST_CASE("Wayland maximization submits the complete target before configuration
     std::vector<std::string> requests;
     server.Invoke([&] { requests = server.surfaces.at(id)->stateRequests; });
     REQUIRE(requests == std::vector<std::string>{"fullscreen", "windowed", "maximized", "windowed", "maximized"});
+}
+
+TEST_CASE("Wayland startup maximization restores the saved client size", "[wayland][protocol][maximize]")
+{
+    ProtocolServer server;
+    server.Invoke([&] { server.configureOnCommit = false; });
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window window(context);
+    auto config = Config();
+    config.showState = LWS::WindowShowState::Maximized;
+    config.visible = true;
+    REQUIRE(window.Create(config) == LWS::Result::Success);
+    const auto surface = LWS::Wayland::GetSurface(window);
+    REQUIRE(surface.has_value());
+    const auto id = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*surface));
+    server.Settle(context);
+
+    const auto configure = [&](int32_t width, int32_t height, bool maximized, uint32_t serial)
+    {
+        server.Invoke(
+            [&]
+            {
+                auto& native = *server.surfaces.at(id);
+                uint32_t state = XDG_TOPLEVEL_STATE_MAXIMIZED;
+                wl_array states{maximized ? sizeof(state) : 0, maximized ? sizeof(state) : 0,
+                                maximized ? &state : nullptr};
+                xdg_toplevel_send_configure(native.toplevel, width, height, &states);
+                xdg_surface_send_configure(native.shell, serial);
+            });
+        server.Settle(context);
+    };
+
+    configure(1920, 1080, true, 1);
+    REQUIRE(window.GetShowState() == LWS::WindowShowState::Maximized);
+    REQUIRE(window.GetClientAreaMetrics().logical == LWS::LogicalSize{1920, 1080});
+    configure(0, 0, false, 2);
+    CHECK(window.GetShowState() == LWS::WindowShowState::Restored);
+    CHECK(window.GetClientAreaMetrics().logical == config.clientSize);
+}
+
+TEST_CASE("Wayland minimization submits the xdg-toplevel request", "[wayland][protocol][minimize]")
+{
+    ProtocolServer server;
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window window(context);
+    REQUIRE(window.Create(Config()) == LWS::Result::Success);
+    server.Settle(context);
+    const auto surface = LWS::Wayland::GetSurface(window);
+    REQUIRE(surface.has_value());
+    const auto id = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*surface));
+    server.Invoke([&] { server.surfaces.at(id)->stateRequests.clear(); });
+
+    REQUIRE(window.RequestShowState(LWS::WindowShowState::Minimized) == LWS::Result::Success);
+    server.Settle(context);
+
+    std::vector<std::string> requests;
+    server.Invoke([&] { requests = server.surfaces.at(id)->stateRequests; });
+    REQUIRE(requests == std::vector<std::string>{"minimized"});
+}
+
+TEST_CASE("Wayland nearest resize uses the closest corner and current pointer serial", "[wayland][protocol][resize]")
+{
+    ProtocolServer server;
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window window(context);
+    auto config = Config();
+    config.styles = LWS::WindowStyle::ResizableBorder;
+    REQUIRE(window.Create(config) == LWS::Result::Success);
+    server.Settle(context);
+    const auto surface = LWS::Wayland::GetSurface(window);
+    REQUIRE(surface.has_value());
+    const auto id = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*surface));
+    server.Invoke(
+        [&]
+        {
+            server.Enter(0, id, 700);
+            server.Motion(0, 10, 12);
+            server.Button(0, 701);
+        });
+    server.Settle(context);
+
+    REQUIRE(window.BeginWindowDrag(LWS::WindowDragOperation::ResizeNearest) == LWS::Result::Success);
+    server.Settle(context);
+    uint32_t serial{}, seat{}, edge{};
+    unsigned resizes{};
+    server.Invoke(
+        [&]
+        {
+            const auto& native = *server.surfaces.at(id);
+            serial = native.resizeSerial;
+            seat = native.resizeSeat;
+            edge = native.resizeEdge;
+            resizes = native.resizes;
+        });
+    REQUIRE(resizes == 1);
+    REQUIRE(serial == 701);
+    REQUIRE(seat != 0);
+    REQUIRE(edge == XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
 }
 
 TEST_CASE("Wayland integer and fractional scaling preserve handles and coherent metrics", "[wayland][protocol][scale]")
@@ -2244,6 +2821,64 @@ TEST_CASE("Wayland popup positioner maps gravity, anchor, and offset", "[wayland
     REQUIRE(popup.GetClientAreaMetrics().logical == LWS::LogicalSize{200, 150});
     REQUIRE(popup.GetClientAreaMetrics().pixels == LWS::PixelSize{200, 150});
     REQUIRE(popup.RequestPlacement({.clientSize = LWS::LogicalSize{300, 200}}) == LWS::Result::NotSupported);
+    REQUIRE(popup.GetClientAreaMetrics().logical == LWS::LogicalSize{200, 150});
+}
+
+TEST_CASE("Wayland repositions mapped popups through xdg-shell v3", "[wayland][protocol][popup][reposition]")
+{
+    ProtocolServer server(false, false, false, 6);
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window parent(context);
+    auto parentConfig = Config();
+    parentConfig.visible = true;
+    REQUIRE(parent.Create(parentConfig) == LWS::Result::Success);
+    server.Settle(context);
+
+    LWS::Window popup(context);
+    auto config = Config();
+    config.parent = &parent;
+    config.visible = true;
+    config.popupPlacement = LWS::PopupPlacement{.anchor = {40, 30},
+                                                .gravity = LWS::PopupGravity::DownLeft,
+                                                .offset = {5, -7},
+                                                .size = {200, 150}};
+    REQUIRE(popup.Create(config) == LWS::Result::Success);
+    const auto popupSurface = LWS::Wayland::GetSurface(popup);
+    REQUIRE(popupSurface.has_value());
+    const auto popupId = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*popupSurface));
+    server.Settle(context);
+
+    REQUIRE(popup.RequestPlacement({.position = LWS::Point{75, 44}, .clientSize = LWS::LogicalSize{260, 180}}) ==
+            LWS::Result::Success);
+    server.Settle(context);
+
+    unsigned repositionRequests{};
+    uint32_t token{}, gravity{};
+    LWS::Size requestedSize{};
+    int32_t anchorX{}, anchorY{}, offsetX{}, offsetY{};
+    server.Invoke(
+        [&]
+        {
+            const auto& surface = *server.surfaces.at(popupId);
+            repositionRequests = surface.popupRepositionRequests;
+            token = surface.popupRepositionToken;
+            requestedSize = surface.popupSize;
+            gravity = surface.popupGravity;
+            anchorX = surface.popupAnchorRectX;
+            anchorY = surface.popupAnchorRectY;
+            offsetX = surface.popupOffsetX;
+            offsetY = surface.popupOffsetY;
+        });
+    REQUIRE(repositionRequests == 1);
+    REQUIRE(token != 0);
+    REQUIRE(requestedSize == LWS::Size{260, 180});
+    REQUIRE(anchorX == 75);
+    REQUIRE(anchorY == 44);
+    REQUIRE(gravity == XDG_POSITIONER_GRAVITY_BOTTOM_LEFT);
+    REQUIRE(offsetX == 5);
+    REQUIRE(offsetY == -7);
+    REQUIRE(popup.GetClientAreaMetrics().logical == LWS::LogicalSize{260, 180});
 }
 
 TEST_CASE("Wayland popup adopts compositor configure sizes and restates them on reopen", "[wayland][protocol][popup]")
@@ -2395,6 +3030,7 @@ TEST_CASE("Wayland popup requires a toplevel parent", "[wayland][protocol][popup
     childConfig.parent = &parent;
     childConfig.visible = true;
     REQUIRE(child.Create(childConfig) == LWS::Result::Success);
+    REQUIRE(child.RequestShowState(LWS::WindowShowState::Minimized) == LWS::Result::NotSupported);
     server.Settle(context);
     LWS::Window popup(context);
     auto config = Config();
@@ -2463,6 +3099,64 @@ TEST_CASE("Menu popup hosts repaint keyboard selection and retain their focus ch
         [&] { wl_keyboard_send_leave(server.seats[0]->keyboards.at(0), 505, server.surfaces.at(popupId)->surface); });
     server.Settle(context);
     host.Update();
+    REQUIRE_FALSE(host.HasOpenMenu());
+}
+
+TEST_CASE("Wayland context menus remain open while focus enters their popup", "[ui][menu][wayland][protocol]")
+{
+    ProtocolServer server;
+    LWS::PlatformContext context;
+    REQUIRE(context.Init({.backend = LWS::BackendId::Wayland}) == LWS::Result::Success);
+    LWS::Window window(context);
+    auto config = Config();
+    config.visible = true;
+    REQUIRE(window.Create(config) == LWS::Result::Success);
+    server.Settle(context);
+
+    LWSUI::UIHost host(window);
+    auto owner = std::make_unique<LWSUI::Label>("owner");
+    auto* ownerPtr = owner.get();
+    host.SetRoot(std::move(owner));
+    host.Update();
+
+    const auto id = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(*LWS::Wayland::GetSurface(window)));
+    server.Invoke(
+        [&]
+        {
+            wl_array keys{};
+            wl_keyboard_send_enter(server.seats[0]->keyboards.at(0), 600, server.surfaces.at(id)->surface, &keys);
+            server.Enter(0, id, 601);
+            server.Button(0, 602);
+        });
+    server.Settle(context);
+
+    REQUIRE(host.ShowContextMenuPopup(*ownerPtr, {{"Open", "", [] {}}}, {20, 20}));
+    auto& session = LWSUI::internal::MenuSessionAccess::Get(host);
+    REQUIRE(session.LevelCount() == 1);
+    const auto popupId = wl_proxy_get_id(
+        reinterpret_cast<wl_proxy*>(*LWS::Wayland::GetSurface(*session.LevelWindow(0))));
+    server.Settle(context);
+
+    server.Invoke(
+        [&]
+        {
+            auto* keyboard = server.seats[0]->keyboards.at(0);
+            wl_array keys{};
+            wl_keyboard_send_leave(keyboard, 603, server.surfaces.at(id)->surface);
+            wl_keyboard_send_enter(keyboard, 604, server.surfaces.at(popupId)->surface, &keys);
+        });
+    server.Settle(context);
+    host.Update();
+
+    REQUIRE(host.HasContextMenu());
+    REQUIRE(session.LevelCount() == 1);
+    REQUIRE(session.LevelWindow(0)->HasKeyboardFocus());
+
+    server.Invoke(
+        [&] { wl_keyboard_send_leave(server.seats[0]->keyboards.at(0), 605, server.surfaces.at(popupId)->surface); });
+    server.Settle(context);
+    host.Update();
+    REQUIRE_FALSE(host.HasContextMenu());
     REQUIRE_FALSE(host.HasOpenMenu());
 }
 

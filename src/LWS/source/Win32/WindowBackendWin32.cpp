@@ -61,6 +61,32 @@ namespace
         return fallback;
     }
 
+    bool setNormalPlacement(HWND window, LWS::Point screenPosition, std::optional<LWS::Size> outerSize = std::nullopt)
+    {
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (!GetWindowPlacement(window, &placement))
+            return false;
+
+        const DWORD extendedStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE));
+        MONITORINFO monitor{sizeof(monitor)};
+        const HMONITOR handle = MonitorFromPoint({screenPosition.x, screenPosition.y}, MONITOR_DEFAULTTONEAREST);
+        if (!GetMonitorInfoW(handle, &monitor))
+            return false;
+        // WINDOWPLACEMENT stores normal geometry in workspace coordinates; SetWindowPos uses screen coordinates.
+        const POINT offset = LWS::internal::WindowPosHelper::workspaceOffset(monitor, extendedStyle);
+        const LONG width = outerSize ? outerSize->x
+                                     : placement.rcNormalPosition.right - placement.rcNormalPosition.left;
+        const LONG height = outerSize ? outerSize->y
+                                      : placement.rcNormalPosition.bottom - placement.rcNormalPosition.top;
+        if (width <= 0 || height <= 0)
+            return false;
+
+        placement.rcNormalPosition = {screenPosition.x - offset.x, screenPosition.y - offset.y,
+                                      screenPosition.x - offset.x + width, screenPosition.y - offset.y + height};
+        return SetWindowPlacement(window, &placement) != FALSE;
+    }
+
     struct SnapCandidates
     {
         HWND movingWindow;
@@ -858,7 +884,11 @@ namespace LWS
         if (fHwnd != nullptr)
         {
             const Point position = physicalFromLogical(pos, fDpi);
-            internal::WindowPosHelper::setPosition(fHwnd, position.x, position.y);
+            const DWORD state = static_cast<DWORD>(GetWindowLongPtrW(fHwnd, GWL_STYLE));
+            if ((state & (WS_MAXIMIZE | WS_MINIMIZE)) != 0)
+                std::ignore = setNormalPlacement(fHwnd, position);
+            else
+                internal::WindowPosHelper::setPosition(fHwnd, position.x, position.y);
         }
     }
 
@@ -977,7 +1007,10 @@ namespace LWS
         const DWORD extendedStyle = static_cast<DWORD>(GetWindowLongPtrW(fHwnd, GWL_EXSTYLE));
         const Size outerSize = outerSizeForLogicalClient(placement.size, style, extendedStyle, fDpi,
                                                          fResizeBorderVisible);
-        internal::WindowPosHelper::setPlacement(fHwnd, position.x, position.y, outerSize.x, outerSize.y);
+        if ((style & (WS_MAXIMIZE | WS_MINIMIZE)) != 0)
+            std::ignore = setNormalPlacement(fHwnd, position, outerSize);
+        else
+            internal::WindowPosHelper::setPlacement(fHwnd, position.x, position.y, outerSize.x, outerSize.y);
     }
 
     Point WindowBackendWin32::resolvePopupPosition(Size outerSize) const
@@ -1065,12 +1098,14 @@ namespace LWS
         return fWindowStyles;
     }
 
-    void WindowBackendWin32::setForeground()
+    Result WindowBackendWin32::requestActivation()
     {
         if (fHwnd != nullptr)
         {
             SetForegroundWindow(fHwnd);
+            return Result::Success;
         }
+        return Result::InvalidState;
     }
 
     bool WindowBackendWin32::isInFocus() const

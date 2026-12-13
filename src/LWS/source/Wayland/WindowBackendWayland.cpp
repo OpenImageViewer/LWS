@@ -15,6 +15,7 @@
     #endif
 
     #include <algorithm>
+    #include <array>
     #include <cerrno>
     #include <cstdint>
     #include <cstring>
@@ -32,6 +33,44 @@
 
 namespace LWS
 {
+    namespace
+    {
+        void configurePopupPositioner(xdg_positioner* positioner, const PopupPlacement& placement, Point parentOffset)
+        {
+            uint32_t gravity = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
+            switch (placement.gravity)
+            {
+                case PopupGravity::DownRight:
+                    gravity = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
+                    break;
+                case PopupGravity::DownLeft:
+                    gravity = XDG_POSITIONER_GRAVITY_BOTTOM_LEFT;
+                    break;
+                case PopupGravity::UpRight:
+                    gravity = XDG_POSITIONER_GRAVITY_TOP_RIGHT;
+                    break;
+                case PopupGravity::UpLeft:
+                    gravity = XDG_POSITIONER_GRAVITY_TOP_LEFT;
+                    break;
+            }
+
+            // LWS anchors in the parent client area. xdg-positioner anchors in its surface coordinates.
+            xdg_positioner_set_size(positioner, placement.size.x, placement.size.y);
+            xdg_positioner_set_anchor_rect(positioner, placement.anchor.x + parentOffset.x,
+                                           placement.anchor.y + parentOffset.y, 1, 1);
+            xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+            xdg_positioner_set_gravity(positioner, gravity);
+            xdg_positioner_set_offset(positioner, placement.offset.x, placement.offset.y);
+            if (placement.adjustToScreen)
+            {
+                xdg_positioner_set_constraint_adjustment(positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                                                                         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y |
+                                                                         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+                                                                         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+            }
+        }
+    }  // namespace
+
     class WindowBackendWayland::NativeState
     {
       public:
@@ -253,41 +292,9 @@ namespace LWS
             if (positioner == nullptr)
                 return false;
 
-            uint32_t gravity = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
-            switch (placement.gravity)
-            {
-                case PopupGravity::DownRight:
-                    gravity = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT;
-                    break;
-                case PopupGravity::DownLeft:
-                    gravity = XDG_POSITIONER_GRAVITY_BOTTOM_LEFT;
-                    break;
-                case PopupGravity::UpRight:
-                    gravity = XDG_POSITIONER_GRAVITY_TOP_RIGHT;
-                    break;
-                case PopupGravity::UpLeft:
-                    gravity = XDG_POSITIONER_GRAVITY_TOP_LEFT;
-                    break;
-            }
-
-            // The anchor is client-area relative; the positioner works in parent surface coordinates. The 1x1 anchor
-            // rect is pinned by its top-left corner so the derived anchor point equals the LWS anchor exactly, the
-            // gravity names the direction the popup extends from it, and the offset shifts that anchor point.
             const Point parentOffset = owner.fParentBackend != nullptr ? owner.fParentBackend->contentOffset()
                                                                        : Point{};
-            xdg_positioner_set_size(positioner, placement.size.x, placement.size.y);
-            xdg_positioner_set_anchor_rect(positioner, placement.anchor.x + parentOffset.x,
-                                           placement.anchor.y + parentOffset.y, 1, 1);
-            xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
-            xdg_positioner_set_gravity(positioner, gravity);
-            xdg_positioner_set_offset(positioner, placement.offset.x, placement.offset.y);
-            if (placement.adjustToScreen)
-            {
-                xdg_positioner_set_constraint_adjustment(positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
-                                                                         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y |
-                                                                         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
-                                                                         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
-            }
+            configurePopupPositioner(positioner, placement, parentOffset);
             popup = xdg_surface_get_popup(shellSurface, parent, positioner);
             xdg_positioner_destroy(positioner);
             if (popup == nullptr)
@@ -412,6 +419,7 @@ namespace LWS
             if (std::ranges::find(state.outputs, output) == state.outputs.end())
                 state.outputs.push_back(output);
             state.owner.updateContentScale();
+            state.owner.handleMonitorConfigurationChanged();
         }
 
         static void surfaceLeave(void* data, wl_surface*, wl_output* output)
@@ -419,6 +427,7 @@ namespace LWS
             auto& state = *static_cast<NativeState*>(data);
             std::erase(state.outputs, output);
             state.owner.updateContentScale();
+            state.owner.handleMonitorConfigurationChanged();
         }
 
         static void preferredBufferScale(void* data, wl_surface*, int32_t scale)
@@ -509,6 +518,9 @@ namespace LWS
         fTransparent = config.transparent;
         fEraseBackground = config.eraseBackground;
         fDisplayState = config.displayState;
+        // A maximized startup still carries the saved windowed size in its config.
+        if (fDisplayState == WindowShowState::Maximized)
+            fRestoredClientSize = fSize;
 
         if (isPopup())
         {
@@ -1041,7 +1053,20 @@ namespace LWS
     {
         return fWindowStyles;
     }
-    void WindowBackendWayland::setForeground() {}
+    Result WindowBackendWayland::requestActivation()
+    {
+        if (fNativeState == nullptr || fNativeState->toplevel == nullptr)
+            return Result::InvalidState;
+        return fPlatform.requestActivation(fNativeState->surface);
+    }
+    Result WindowBackendWayland::requestActivation(std::string_view activationToken)
+    {
+        if (activationToken.empty())
+            return requestActivation();
+        if (fNativeState == nullptr || fNativeState->toplevel == nullptr)
+            return Result::InvalidState;
+        return fPlatform.requestActivation(fNativeState->surface, activationToken);
+    }
     bool WindowBackendWayland::isInFocus() const
     {
         return fFocused;
@@ -1172,14 +1197,43 @@ namespace LWS
     }
     Result WindowBackendWayland::beginWindowDrag(WindowDragOperation operation)
     {
-        if (operation != WindowDragOperation::Move)
+        if (operation != WindowDragOperation::Move && operation != WindowDragOperation::ResizeNearest)
             return Result::NotSupported;
         if (fNativeState == nullptr || fNativeState->toplevel == nullptr)
             return Result::InvalidState;
         auto& platform = fPlatform;
         if (platform.seat() == nullptr || platform.pointerButtonSerial() == 0)
             return Result::InvalidState;
-        xdg_toplevel_move(fNativeState->toplevel, platform.seat(), platform.pointerButtonSerial());
+        if (operation == WindowDragOperation::Move)
+        {
+            xdg_toplevel_move(fNativeState->toplevel, platform.seat(), platform.pointerButtonSerial());
+        }
+        else
+        {
+            if (!fMouseInside)
+                return Result::InvalidState;
+            if (!canResize())
+                return Result::NotSupported;
+
+            const std::array corners{Point{0, 0}, Point{fSize.x, 0}, fSize, Point{0, fSize.y}};
+            constexpr std::array edges{internal::WaylandResizeEdge::TopLeft, internal::WaylandResizeEdge::TopRight,
+                                       internal::WaylandResizeEdge::BottomRight,
+                                       internal::WaylandResizeEdge::BottomLeft};
+            const auto distanceSquared = [&](Point corner)
+            {
+                const int64_t dx = static_cast<int64_t>(fMousePosition.x) - corner.x;
+                const int64_t dy = static_cast<int64_t>(fMousePosition.y) - corner.y;
+                return dx * dx + dy * dy;
+            };
+            size_t nearest = 0;
+            for (size_t index = 1; index < corners.size(); ++index)
+            {
+                if (distanceSquared(corners[index]) < distanceSquared(corners[nearest]))
+                    nearest = index;
+            }
+            xdg_toplevel_resize(fNativeState->toplevel, platform.seat(), platform.pointerButtonSerial(),
+                                static_cast<xdg_toplevel_resize_edge>(std::to_underlying(edges[nearest])));
+        }
         return Result::Success;
     }
     Result WindowBackendWayland::setPointerLocked(bool locked)
@@ -1237,9 +1291,16 @@ namespace LWS
         if (auto* current = dynamic_cast<CursorBackendWayland*>(fCursor.get()); current != nullptr)
             current->attach(*this);
         if (fNativeState != nullptr && fNativeState->frameCursorShape.has_value())
-            fPlatform.applyCursor(*this, *fNativeState->frameCursorShape, true);
+            fPlatform.applyCursor(*this, *fNativeState->frameCursorShape, nullptr, {}, true);
         else
             applyClientCursor();
+    }
+
+    uintptr_t WindowBackendWayland::getCurrentMonitorHandle() const
+    {
+        if (fNativeState != nullptr && !fNativeState->outputs.empty())
+            return reinterpret_cast<uintptr_t>(fNativeState->outputs.back());
+        return fPlatform.GetPrimaryMonitor(false).handle;
     }
 
     void WindowBackendWayland::setParent(internal::IWindowBackend* parent)
@@ -1276,6 +1337,31 @@ namespace LWS
         if (fNativeState == nullptr)
             return Result::NotCreated;
         return fPlatform.dataDevice().beginFileDrag(*this, path, preview);
+    }
+
+    Result WindowBackendWayland::repositionPopup(const PopupPlacement& placement)
+    {
+        if (!isPopup() || fNativeState == nullptr)
+            return Result::InvalidState;
+        if (fNativeState->popup == nullptr)
+        {
+            fPopupPlacement = placement;
+            return Result::Success;
+        }
+        if (xdg_popup_get_version(fNativeState->popup) < XDG_POPUP_REPOSITION_SINCE_VERSION)
+            return Result::NotSupported;
+
+        std::unique_ptr<xdg_positioner, decltype(&xdg_positioner_destroy)> positioner(
+            xdg_wm_base_create_positioner(fPlatform.shell()), xdg_positioner_destroy);
+        if (!positioner)
+            return Result::Failure;
+        const Point parentOffset = fParentBackend != nullptr ? fParentBackend->contentOffset() : Point{};
+        configurePopupPositioner(positioner.get(), placement, parentOffset);
+        if (++fPopupRepositionToken == 0)
+            ++fPopupRepositionToken;
+        xdg_popup_reposition(fNativeState->popup, positioner.get(), fPopupRepositionToken);
+        fPopupPlacement = placement;
+        return Result::Success;
     }
 
     Result WindowBackendWayland::presentBitmap(const BitmapBuffer& bitmap)
@@ -1578,7 +1664,11 @@ namespace LWS
     void WindowBackendWayland::applyCursor(CursorShape shape, bool visible)
     {
         if (fNativeState == nullptr || !fNativeState->frameCursorShape.has_value())
-            fPlatform.applyCursor(*this, shape, visible);
+        {
+            const auto* cursor = dynamic_cast<CursorBackendWayland*>(fCursor.get());
+            fPlatform.applyCursor(*this, shape, cursor ? cursor->fCustomBitmap.get() : nullptr,
+                                  cursor ? cursor->fHotspot : Point{}, visible);
+        }
     }
 
     void WindowBackendWayland::applyClientCursor()
@@ -1586,7 +1676,7 @@ namespace LWS
         if (auto* waylandCursor = dynamic_cast<CursorBackendWayland*>(fCursor.get()); waylandCursor != nullptr)
             waylandCursor->apply();
         else
-            fPlatform.applyCursor(*this, CursorShape::Arrow, true);
+            fPlatform.applyCursor(*this, CursorShape::Arrow, nullptr, {}, true);
     }
 
     void WindowBackendWayland::applyFrameCursor(const internal::WaylandFrameHit& hit)
@@ -1624,7 +1714,7 @@ namespace LWS
             if (fNativeState->frameCursorShape != shape)
             {
                 fNativeState->frameCursorShape = shape;
-                fPlatform.applyCursor(*this, *shape, true);
+                fPlatform.applyCursor(*this, *shape, nullptr, {}, true);
             }
         }
         else if (fNativeState->frameCursorShape.has_value())
@@ -1841,6 +1931,12 @@ namespace LWS
         updateContentScale();
     }
 
+    void WindowBackendWayland::handleMonitorConfigurationChanged()
+    {
+        if (fNativeState != nullptr)
+            std::ignore = dispatchEvent(EventMonitorConfigurationChanged{});
+    }
+
     void WindowBackendWayland::updateContentScale()
     {
         if (fNativeState == nullptr || fNativeState->fractionalScale != nullptr ||
@@ -1877,9 +1973,9 @@ namespace LWS
         }
         updateWindowGeometry();
         if (fPointerLockActive)
-            fPlatform.applyCursor(*this, CursorShape::Arrow, false);
+            fPlatform.applyCursor(*this, CursorShape::Arrow, nullptr, {}, false);
         else if (fNativeState->frameCursorShape.has_value())
-            fPlatform.applyCursor(*this, *fNativeState->frameCursorShape, true);
+            fPlatform.applyCursor(*this, *fNativeState->frameCursorShape, nullptr, {}, true);
         else
             applyClientCursor();
         // Size events establish public readiness; keep preconfigure scale updates local.

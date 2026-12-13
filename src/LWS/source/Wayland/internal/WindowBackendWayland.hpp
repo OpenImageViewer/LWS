@@ -54,7 +54,8 @@ namespace LWS
         Size getMaxSize() const override;
         void setWindowStyles(WindowStyle styles) override;
         WindowStyle getWindowStyles() const override;
-        void setForeground() override;
+        Result requestActivation() override;
+        Result requestActivation(std::string_view activationToken) override;
         bool isInFocus() const override;
         void setAlwaysOnTop(bool onTop) override;
         bool getAlwaysOnTop() const override;
@@ -70,9 +71,11 @@ namespace LWS
         Result beginWindowDrag(WindowDragOperation operation) override;
         Result setPointerLocked(bool locked) override;
         void setCursor(std::shared_ptr<internal::ICursorBackend> cursor) override;
+        uintptr_t getCurrentMonitorHandle() const override;
         void setParent(internal::IWindowBackend* parent) override;
         Result enableDragAndDrop(bool enable) override;
         Result beginFileDrag(const std::filesystem::path&, const internal::DragPreview* preview) override;
+        Result repositionPopup(const PopupPlacement& placement) override;
         Result presentBitmap(const BitmapBuffer& bitmap) override;
         Handle getHandle() const override;
         BackendId backend() const override { return BackendId::Wayland; }
@@ -96,6 +99,7 @@ namespace LWS
         void handleKey(KeyCode key, bool pressed, bool repeat = false);
         void handleToplevelConfigure(Size size, bool maximized, bool fullscreen);
         void handleOutputChange(wl_output* output, bool removed);
+        void handleMonitorConfigurationChanged();
         void setAppId(const std::string& appId);
         [[nodiscard]] void* surface() const;
         [[nodiscard]] wl_display* display() const;
@@ -155,6 +159,7 @@ namespace LWS
         Size fSize = {800, 600};
         // Popups anchor to an xdg_surface role of the parent and never take keyboard focus.
         std::optional<PopupPlacement> fPopupPlacement;
+        uint32_t fPopupRepositionToken{};
         std::optional<Size> fRestoredClientSize;
         Size fMinSize = {0, 0};
         Size fMaxSize = {0, 0};

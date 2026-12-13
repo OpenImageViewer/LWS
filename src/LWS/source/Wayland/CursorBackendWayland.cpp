@@ -4,6 +4,7 @@
 
     #include "internal/PlatformState.hpp"
     #include "internal/WaylandCursorController.hpp"
+#include "internal/MappedShmBuffer.hpp"
 
     #include <LWS/source/Wayland/internal/WindowBackendWayland.hpp>
 
@@ -11,6 +12,10 @@
     #include <array>
     #include <charconv>
     #include <cstdlib>
+#include <cstring>
+#include <endian.h>
+#include <list>
+#include <limits>
     #include <optional>
     #include <span>
     #include <string_view>
@@ -142,6 +147,17 @@ namespace LWS::internal
     {
       public:
 
+        struct CustomBuffer
+        {
+            MappedShmBuffer storage;
+            bool released = false;
+
+            static void release(void* data, wl_buffer*)
+            {
+                static_cast<CustomBuffer*>(data)->released = true;
+            }
+        };
+
         ~NativeState()
         {
     #ifdef LWS_HAS_CURSOR_SHAPE
@@ -200,6 +216,10 @@ namespace LWS::internal
     #endif
 
         wl_surface* surface = nullptr;
+        const Bitmap* activeBitmap = nullptr;
+        Point activeHotspot{};
+        CustomBuffer* activeCustomBuffer = nullptr;
+        std::list<std::unique_ptr<CustomBuffer>> customBuffers;
     #ifdef LWS_HAS_CURSOR_SHAPE
         wp_cursor_shape_device_v1* shapeDevice = nullptr;
         wl_pointer* shapePointer = nullptr;
@@ -217,7 +237,8 @@ namespace LWS::internal
     WaylandCursorController::WaylandCursorController() : fNativeState(std::make_unique<NativeState>()) {}
     WaylandCursorController::~WaylandCursorController() = default;
 
-    void WaylandCursorController::apply(CursorShape shape, bool visible, wl_pointer* pointer, uint32_t enterSerial,
+    void WaylandCursorController::apply(CursorShape shape, const Bitmap* bitmap, Point hotspot, bool visible,
+                                        wl_pointer* pointer, uint32_t enterSerial,
                                         wl_compositor* compositor, wl_shm* sharedMemory, int32_t scale,
                                         wp_cursor_shape_manager_v1* cursorShapeManager)
     {
@@ -230,7 +251,7 @@ namespace LWS::internal
         }
 
     #ifdef LWS_HAS_CURSOR_SHAPE
-        if (cursorShapeManager != nullptr)
+        if (bitmap == nullptr && cursorShapeManager != nullptr)
         {
             if (fNativeState->shapePointer != pointer)
             {
@@ -253,11 +274,92 @@ namespace LWS::internal
         }
     #endif
 
-    #ifdef LWS_HAS_WAYLAND_CURSOR
         if (compositor == nullptr || sharedMemory == nullptr)
             return;
 
         fNativeState->initialize(compositor, sharedMemory, scale);
+        if (fNativeState->surface == nullptr)
+            return;
+        if (bitmap != nullptr)
+        {
+            const BitmapBuffer pixels = bitmap->GetBuffer();
+            if (fNativeState->activeBitmap != bitmap || fNativeState->activeHotspot != hotspot ||
+                fNativeState->activeCustomBuffer == nullptr)
+            {
+                fNativeState->activeCustomBuffer = nullptr;
+                auto buffer = std::make_unique<NativeState::CustomBuffer>();
+                if (pixels.width == 0 || pixels.height == 0 ||
+                    pixels.width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+                    pixels.height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+                    !buffer->storage.create(sharedMemory, static_cast<int32_t>(pixels.width),
+                                            static_cast<int32_t>(pixels.height)))
+                    return;
+
+                const size_t rowBytes = static_cast<size_t>(pixels.width) * 4U;
+                const auto* source = reinterpret_cast<const uint8_t*>(pixels.pixels.data());
+                auto* destination = static_cast<uint8_t*>(buffer->storage.mapping);
+                for (uint32_t y = 0; y < pixels.height; ++y)
+                {
+                    const uint32_t sourceY = pixels.rowOrder == BitmapRowOrder::TopDown ? y : pixels.height - 1U - y;
+                    const uint8_t* sourceRow = source + static_cast<size_t>(sourceY) * pixels.rowPitch;
+                    uint8_t* destinationRow = destination + static_cast<size_t>(y) * rowBytes;
+                    if (pixels.format == BitmapPixelFormat::Bgra8Premultiplied && __BYTE_ORDER == __LITTLE_ENDIAN)
+                        std::memcpy(destinationRow, sourceRow, rowBytes);
+                    else
+                    {
+                        for (uint32_t x = 0; x < pixels.width; ++x)
+                        {
+                            const uint8_t* src = sourceRow + static_cast<size_t>(x) * 4U;
+                            uint8_t* dst = destinationRow + static_cast<size_t>(x) * 4U;
+                            if (__BYTE_ORDER == __LITTLE_ENDIAN)
+                            {
+                                dst[0] = src[0];
+                                dst[1] = src[1];
+                                dst[2] = src[2];
+                                dst[3] = src[3];
+                            }
+                            else
+                            {
+                                dst[0] = src[3];
+                                dst[1] = src[2];
+                                dst[2] = src[1];
+                                dst[3] = src[0];
+                            }
+                        }
+                    }
+                }
+                static constexpr wl_buffer_listener listener{.release = NativeState::CustomBuffer::release};
+                wl_buffer_add_listener(buffer->storage.buffer, &listener, buffer.get());
+                fNativeState->activeCustomBuffer = buffer.get();
+                fNativeState->activeBitmap = bitmap;
+                fNativeState->activeHotspot = hotspot;
+                fNativeState->customBuffers.push_back(std::move(buffer));
+            }
+
+            const int32_t bufferScale = std::max(scale, 1);
+            if (wl_surface_get_version(fNativeState->surface) >= WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
+                wl_surface_set_buffer_scale(fNativeState->surface, bufferScale);
+            const auto& storage = fNativeState->activeCustomBuffer->storage;
+            wl_pointer_set_cursor(pointer, enterSerial, fNativeState->surface, hotspot.x / bufferScale,
+                                  hotspot.y / bufferScale);
+            wl_surface_attach(fNativeState->surface, storage.buffer, 0, 0);
+            if (wl_surface_get_version(fNativeState->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
+                wl_surface_damage_buffer(fNativeState->surface, 0, 0, static_cast<int32_t>(pixels.width),
+                                         static_cast<int32_t>(pixels.height));
+            else
+                wl_surface_damage(fNativeState->surface, 0, 0,
+                                  static_cast<int32_t>(pixels.width) / bufferScale + 1,
+                                  static_cast<int32_t>(pixels.height) / bufferScale + 1);
+            wl_surface_commit(fNativeState->surface);
+            std::erase_if(fNativeState->customBuffers, [&](const auto& item)
+                          { return item.get() != fNativeState->activeCustomBuffer && item->released; });
+            return;
+        }
+
+        fNativeState->activeBitmap = nullptr;
+        fNativeState->activeCustomBuffer = nullptr;
+        std::erase_if(fNativeState->customBuffers, [](const auto& item) { return item->released; });
+#ifdef LWS_HAS_WAYLAND_CURSOR
         wl_cursor* cursor = fNativeState->selectCursor(shape, sharedMemory);
         if (fNativeState->surface == nullptr || cursor == nullptr || cursor->image_count == 0)
             return;
@@ -298,17 +400,27 @@ namespace LWS
 
     void CursorBackendWayland::setCursorShape(CursorShape shape)
     {
-        if (fShape != shape)
+        if (fShape != shape || fCustomBitmap != nullptr)
         {
             fShape = shape;
+            fCustomBitmap.reset();
             apply();
         }
     }
 
-    Result CursorBackendWayland::setCustomCursor(const Bitmap&, Point)
+    Result CursorBackendWayland::setCustomCursor(const Bitmap& bitmap, Point hotspot)
     {
-        // Uploading custom cursor images is not implemented by the Wayland backend.
-        return Result::NotSupported;
+        try
+        {
+            fCustomBitmap = std::make_shared<Bitmap>(bitmap.GetBuffer());
+            fHotspot = hotspot;
+        }
+        catch (...)
+        {
+            return Result::InvalidArgument;
+        }
+        apply();
+        return Result::Success;
     }
 
     void CursorBackendWayland::attach(WindowBackendWayland& owner)

@@ -26,6 +26,10 @@ namespace LWS
     {
         Point newPosition;
     };
+    /// The monitor associated with a window or its monitor metrics changed.
+    struct EventMonitorConfigurationChanged
+    {
+    };
     struct EventCloseRequested
     {
     };
@@ -108,11 +112,11 @@ namespace LWS
     {
     };
 
-    using AnyEvent =
-        std::variant<EventClientAreaSizeChanged, EventMove, EventCloseRequested, EventWindowDestroyed, EventFocusGained,
-                     EventFocusLost, EventShowStateChanged, EventKeyDown, EventKeyUp, EventMouseMove, EventMouseButton,
-                     EventMouseWheel, EventPaint, EventDragDropFile, EventWindowDestroying, EventTextInput,
-                     EventMouseLeave, EventMouseCaptureLost, EventPopupDismissed, EventSnappingStateChanged>;
+    using AnyEvent = std::variant<
+        EventClientAreaSizeChanged, EventMove, EventMonitorConfigurationChanged, EventCloseRequested,
+        EventWindowDestroyed, EventFocusGained, EventFocusLost, EventShowStateChanged, EventKeyDown, EventKeyUp,
+        EventMouseMove, EventMouseButton, EventMouseWheel, EventPaint, EventDragDropFile, EventWindowDestroying,
+        EventTextInput, EventMouseLeave, EventMouseCaptureLost, EventPopupDismissed, EventSnappingStateChanged>;
 
     enum class EventResponse
     {

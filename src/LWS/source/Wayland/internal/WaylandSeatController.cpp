@@ -7,6 +7,8 @@
 
     #include <LWS/source/Wayland/internal/WindowBackendWayland.hpp>
 
+    #include <xkbcommon/xkbcommon-names.h>
+
     #include <algorithm>
     #include <cmath>
     #include <cstdlib>
@@ -147,12 +149,28 @@ namespace LWS::internal
 
     void WaylandSeatController::seatName(void*, wl_seat*, const char*) {}
 
+    bool WaylandSeatController::isKeyToggled(KeyCode key) const
+    {
+        // LEDs expose lock state consistently across older xkbcommon releases, including
+        // releases that do not support querying virtual modifiers by name.
+        const char* ledName = nullptr;
+        switch (key)
+        {
+            case KeyCode::CapsLock: ledName = XKB_LED_NAME_CAPS; break;
+            case KeyCode::NumLock: ledName = XKB_LED_NAME_NUM; break;
+            case KeyCode::ScrollLock: ledName = XKB_LED_NAME_SCROLL; break;
+            default: break;
+        }
+        return fXkbState != nullptr && ledName != nullptr && xkb_state_led_name_is_active(fXkbState, ledName) > 0;
+    }
+
     void WaylandSeatController::pointerEnter(void* data, wl_pointer*, uint32_t serial, wl_surface* surface,
                                              wl_fixed_t x, wl_fixed_t y)
     {
         auto& controller = *static_cast<WaylandSeatController*>(data);
         controller.fPointerEnterSerial = serial;
         controller.fPointerButtonSerial = 0;
+        controller.fPointerSurface = surface;
         controller.fPointerPosition = {wl_fixed_to_int(x), wl_fixed_to_int(y)};
         const WaylandWindowRegistration* registration = controller.fPlatform.findWindowRegistration(surface);
         if (registration != nullptr)
@@ -191,6 +209,9 @@ namespace LWS::internal
         auto& controller = *static_cast<WaylandSeatController*>(data);
         controller.fPointerButtonSerial = serial;
         controller.fInputSerial = serial;
+        controller.fInputSurface = controller.fPointerSurface;
+        controller.fInputWindow = controller.fPointerWindow;
+        controller.fInputFromKeyboard = false;
         const auto mouseButton = mouseButtonFromLinux(button);
         if (controller.fPointerWindow != nullptr && mouseButton.has_value())
         {
@@ -339,7 +360,8 @@ namespace LWS::internal
             fKeyboardWindow->handleText(std::move(committed));
     }
 
-    void WaylandSeatController::keyboardEnter(void* data, wl_keyboard*, uint32_t, wl_surface* surface, wl_array* keys)
+    void WaylandSeatController::keyboardEnter(void* data, wl_keyboard*, uint32_t, wl_surface* surface,
+                                              wl_array* keys)
     {
         auto& state = *static_cast<WaylandSeatController*>(data);
         state.resetKeyboardInput();
@@ -357,12 +379,19 @@ namespace LWS::internal
         }
     }
 
-    void WaylandSeatController::keyboardLeave(void* data, wl_keyboard*, uint32_t, wl_surface*)
+    void WaylandSeatController::keyboardLeave(void* data, wl_keyboard*, uint32_t, wl_surface* surface)
     {
         auto& state = *static_cast<WaylandSeatController*>(data);
         auto* window = state.fKeyboardWindow;
         state.fKeyboardWindow = nullptr;
         state.fKeyboardSurface = nullptr;
+        if (state.fInputFromKeyboard && state.fInputSurface == surface)
+        {
+            state.fInputSerial = 0;
+            state.fInputSurface = nullptr;
+            state.fInputWindow = nullptr;
+            state.fInputFromKeyboard = false;
+        }
         state.resetKeyboardInput();
         if (window)
             window->handleKeyboardFocus(false);
@@ -373,6 +402,9 @@ namespace LWS::internal
     {
         auto& state = *static_cast<WaylandSeatController*>(data);
         state.fInputSerial = serial;
+        state.fInputSurface = state.fKeyboardSurface;
+        state.fInputWindow = state.fKeyboardWindow;
+        state.fInputFromKeyboard = true;
         const uint64_t generation = ++state.fKeyboardGeneration;
         auto* window = state.fKeyboardWindow;
         const KeyCode translated = keyCodeFromLinux(key);
@@ -425,11 +457,13 @@ namespace LWS::internal
                                                               { return keyCodeFromLinux(scanCode) == key; });
     }
 
-    void WaylandSeatController::applyCursor(WindowBackendWayland& window, CursorShape shape, bool visible)
+    void WaylandSeatController::applyCursor(WindowBackendWayland& window, CursorShape shape, const Bitmap* bitmap,
+                                            Point hotspot, bool visible)
     {
         if (fPointerWindow == &window)
         {
-            fCursorController.apply(shape, visible, fPointer, fPointerEnterSerial, fPlatform.compositor(),
+            fCursorController.apply(shape, bitmap, hotspot, visible, fPointer, fPointerEnterSerial,
+                                    fPlatform.compositor(),
                                     fPlatform.sharedMemory(),
                                     std::max(1, static_cast<int32_t>(std::ceil(window.contentScale()))),
                                     fPlatform.cursorShapeManager());
@@ -555,6 +589,13 @@ namespace LWS::internal
 
     void WaylandSeatController::windowRemoved(WindowBackendWayland& window)
     {
+        if (fInputWindow == &window)
+        {
+            fInputSerial = 0;
+            fInputSurface = nullptr;
+            fInputWindow = nullptr;
+            fInputFromKeyboard = false;
+        }
         if (fPointerWindow == &window)
             std::ignore = clearPointerFocus();
         if (fPointerWheelWindow == &window)
@@ -574,6 +615,7 @@ namespace LWS::internal
     {
         auto* window = std::exchange(fPointerWindow, nullptr);
         auto* surface = window ? static_cast<wl_surface*>(window->surface()) : nullptr;
+        fPointerSurface = nullptr;
         fPointerSurfaceRole = WaylandSurfaceRole::Content;
         fPointerButtonSerial = 0;
         fPointerEnterSerial = 0;
@@ -609,6 +651,9 @@ namespace LWS::internal
         xkb_context_unref(fXkbContext);
         fXkbContext = nullptr;
         fInputSerial = 0;
+        fInputSurface = nullptr;
+        fInputWindow = nullptr;
+        fInputFromKeyboard = false;
         fPointerPosition = {};
         if (auto* keyboard = std::exchange(fKeyboard, nullptr))
         {

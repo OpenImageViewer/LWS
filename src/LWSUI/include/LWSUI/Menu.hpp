@@ -19,12 +19,14 @@ namespace LWSUI
         };
     }  // namespace internal
     /// Optional caption replacement for horizontal Top/Bottom bars on top-level windows.
-    /// Close is shown only when requestClose is supplied. Button actions run outside input dispatch;
-    /// the callback may quit, hide the window, or decline the request. Wayland minimize is disabled.
+    /// Close is shown only when requestClose is supplied. Button callbacks run outside input dispatch and may quit
+    /// or hide the window. A Wayland caller can supply requestMinimize for app-specific behavior such as hiding to a
+    /// tray; without it, the control sends the platform minimize request.
     struct MenuBarWindowControls
     {
         bool minimize = false, maximize = false, draggable = false;
         std::function<void()> requestClose;
+        std::function<void()> requestMinimize;
         // Explicit opt-in, independent of native caption styles, dragging, and visible buttons.
         bool doubleClickMaximize = false;
     };
