@@ -35,6 +35,8 @@ namespace LWSUI
         bool SmoothScroll() const { return smoothScroll_; }
         void SetSelectedIndex(size_t index, bool ensureVisible = true);
         size_t SelectedIndex() const { return selected_; }
+        /// Returns the item under a host-coordinate pointer, using the same hit bounds as pointer input.
+        [[nodiscard]] std::optional<size_t> ItemIndexAtPosition(float x, float y) const;
         bool HandleNavigationKey(const Input&);
         TileViewViewport GetViewport() const;
         bool IsSingleRow() const { return singleRow_; }

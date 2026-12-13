@@ -141,6 +141,12 @@ namespace LWSUI
         return {.first = first, .last = std::min(itemCount_, first + count), .padding = viewportPadding_};
     }
 
+    std::optional<size_t> TileView::ItemIndexAtPosition(float x, float y) const
+    {
+        const auto item = ItemAtPosition(x, y);
+        return item && ItemHitTest(*item, x, y) ? std::optional(item->index) : std::nullopt;
+    }
+
     bool TileView::HandleNavigationKey(const Input& input)
     {
         if (input.kind != InputKind::KeyDown || itemCount_ == 0 ||
