@@ -240,12 +240,14 @@ namespace LWSUI
         void Move(float delta, EditPhase phase);
         void Complete(EditPhase phase);
         float Extent() const;
+        float ClampFirstSize(float first, float extent) const;
+        float ResolveFirstSize(float extent) const;
         Control *first_, *second_;
         Grip* grip_;
         Orientation orientation_;
         float ratio_ = .5f, defaultRatio_ = .5f, firstMinimum_ = 0, secondMinimum_ = 0, dividerSize_ = 8;
         float trailingSize_ = 0, defaultTrailingSize_ = 0, trailingLimit_ = 1, firstSize_ = 0;
-        float start_ = 0, startFirst_ = 0, savedRatio_ = .5f, savedTrailing_ = 0;
+        float start_ = 0, lastPointer_ = 0, startFirst_ = 0, savedRatio_ = .5f, savedTrailing_ = 0;
         Size arrangedSize_;
         bool trailing_ = false, adjusted_ = false, savedAdjusted_ = false, dragging_ = false;
     };

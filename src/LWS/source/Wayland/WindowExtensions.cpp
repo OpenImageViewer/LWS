@@ -54,6 +54,21 @@ namespace LWS::Wayland
         backend->setAppId(std::string(appId));
         return Result::Success;
     }
+
+    Result RequestFrame(Window& window)
+    {
+        auto* backend = GetBackend(window);
+        if (backend == nullptr)
+            return Result::NotSupported;
+        return backend->requestFrame();
+    }
+
+    bool HasPendingFrame(const Window& window)
+    {
+        const auto* backend = internal::WindowBackendAccess::Get(window);
+        return backend != nullptr && backend->backend() == BackendId::Wayland &&
+               static_cast<const WindowBackendWayland*>(backend)->hasPendingFrame();
+    }
 }  // namespace LWS::Wayland
 
 #endif

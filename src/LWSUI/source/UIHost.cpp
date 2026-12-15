@@ -8,6 +8,9 @@
 #include <LWS/Platform.hpp>
 #include <LWS/Cursor.hpp>
 #include <algorithm>
+#ifdef LWS_HAS_WAYLAND_BACKEND
+    #include <LWS/Wayland/WindowExtensions.hpp>
+#endif
 #ifdef LWS_HAS_WIN32_BACKEND
     #include <LWS/Win32/WindowExtensions.hpp>
 #endif
@@ -46,6 +49,10 @@ namespace LWSUI
         if (!listener)
             throw std::runtime_error("Cannot register UI window listener");
         listener_ = std::move(*listener);
+#ifdef LWS_HAS_WAYLAND_BACKEND
+        // Let the Wayland canvas render into the same shared memory buffer that is presented.
+        canvas_.SetWindowTarget(window_);
+#endif
 #ifdef LWS_HAS_WIN32_BACKEND
         auto hitTestListener = LWS::Win32::Listen(
             window_,
@@ -197,12 +204,17 @@ namespace LWSUI
     }
     void UIHost::Invalidate(bool recalculateLayout)
     {
+        Invalidate(recalculateLayout, true);
+    }
+    void UIHost::Invalidate(bool recalculateLayout, bool scheduleUpdate)
+    {
         paintDirty_ = true;
         layoutDirty_ |= recalculateLayout;
         // Explicit layout changes also invalidate width corrections made earlier in this update.
         if (recalculateLayout)
             ++layoutGeneration_;
-        ScheduleUpdate();
+        if (scheduleUpdate)
+            ScheduleUpdate();
     }
     void UIHost::ScheduleUpdate()
     {
@@ -266,6 +278,14 @@ namespace LWSUI
     {
         UpdateCore(true, true);
     }
+    bool UIHost::IsResizePaintDeferred() const
+    {
+#ifdef LWS_HAS_WAYLAND_BACKEND
+        return redrawOnResize_ && (resizeFrameUpdatePosted_ || LWS::Wayland::HasPendingFrame(window_));
+#else
+        return false;
+#endif
+    }
     void UIHost::UpdateCore(bool processDeferred, bool allowHidden)
     {
         if (updating_ || !window_.IsCreated() || (!allowHidden && !window_.IsVisible()))
@@ -313,13 +333,20 @@ namespace LWSUI
             return;
         }
         updating_ = false;
-        if (paintDirty_ || layoutDirty_ || !deferred_.empty())
+        // The frame callback will schedule the next paint. Deferred control work can still run.
+        if (!deferred_.empty() || ((paintDirty_ || layoutDirty_) && !IsResizePaintDeferred()))
             ScheduleUpdate();
     }
     bool UIHost::RenderFrame(bool allowHidden)
     {
         if (!window_.IsCreated() || (!allowHidden && !window_.IsVisible()))
             return false;
+        if (!paintDirty_ && !layoutDirty_)
+            return true;
+        // Queued invalidations share the resize frame gate. Once a paint is waiting, the
+        // frame handler resumes it after listeners have had a chance to commit their children.
+        if (IsResizePaintDeferred())
+            return true;
         const auto metrics = window_.GetClientAreaMetrics();
         const auto scale = DrawingScale();
         if (!scale || !metrics.pixels || metrics.pixels->x <= 0 || metrics.pixels->y <= 0)
@@ -327,8 +354,6 @@ namespace LWSUI
         // Keep the DPI transform fixed during resizing. Fractional layout extents account for
         // leftover framebuffer pixels instead of stretching every control and glyph run.
         const Size size{float(metrics.pixels->x / scale->x), float(metrics.pixels->y / scale->y)};
-        if (!paintDirty_ && !layoutDirty_)
-            return true;
         if (layoutDirty_)
         {
             layoutDirty_ = false;
@@ -1309,6 +1334,9 @@ namespace LWSUI
     {
         if (std::holds_alternative<LWS::EventWindowDestroying>(event))
         {
+#ifdef LWS_HAS_WAYLAND_BACKEND
+            resizeFrameUpdatePosted_ = false;
+#endif
             CloseMainMenu();
             Finish(EditPhase::Cancel);
             deferred_.clear();
@@ -1318,15 +1346,44 @@ namespace LWSUI
         }
         if (const auto input = internal::InputFromEvent(event, window_.GetPlatformContext()))
             return Route(*input);
+#ifdef LWS_HAS_WAYLAND_BACKEND
+        if (std::holds_alternative<LWS::EventFramePresented>(event))
+        {
+            if (redrawOnResize_ && !resizeFrameUpdatePosted_ && (paintDirty_ || layoutDirty_))
+            {
+                // Run after all window listeners have consumed this frame event. The canvas
+                // child can then commit its frame before the host commits the parent,
+                // presenting both together under synchronized subsurface mode.
+                resizeFrameUpdatePosted_ = true;
+                const auto result = window_.GetPlatformContext().PostTask(
+                    [weak = std::weak_ptr(lifetime_)]
+                    {
+                        if (auto lifetime = weak.lock(); lifetime && *lifetime)
+                        {
+                            auto& host = **lifetime;
+                            host.resizeFrameUpdatePosted_ = false;
+                            host.UpdateCore(false);
+                        }
+                    });
+                if (result != LWS::Result::Success)
+                {
+                    resizeFrameUpdatePosted_ = false;
+                    UpdateCore(false);
+                }
+            }
+            return false;
+        }
+#endif
         if (std::holds_alternative<LWS::EventClientAreaSizeChanged>(event))
         {
             CloseMainMenu();
             ClosePopup(EditPhase::Cancel);
-            Invalidate(true);
+            Invalidate(true, !redrawOnResize_);
             if (redrawOnResize_)
             {
-                resizePending_ = true;
                 UpdateCore(false);
+                if ((paintDirty_ || layoutDirty_) && !IsResizePaintDeferred())
+                    ScheduleUpdate();
             }
             return false;
         }
@@ -1345,7 +1402,7 @@ namespace LWSUI
         }
         if (std::holds_alternative<LWS::EventPaint>(event))
         {
-            Invalidate();
+            Invalidate(false, !IsResizePaintDeferred());
             return false;
         }
         if (std::holds_alternative<LWS::EventMouseCaptureLost>(event))

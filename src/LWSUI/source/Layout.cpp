@@ -247,6 +247,7 @@ namespace LWSUI
             }
             if (input.kind == InputKind::Move && owner_.dragging_)
             {
+                owner_.lastPointer_ = position;
                 owner_.Move(position - owner_.start_, EditPhase::Preview);
                 return true;
             }
@@ -308,6 +309,20 @@ namespace LWSUI
         return std::max(0.f,
                         (orientation_ == Orientation::Horizontal ? Bounds().width : Bounds().height) - dividerSize_);
     }
+    float SplitPanel::ClampFirstSize(float first, float extent) const
+    {
+        const float total = firstMinimum_ + secondMinimum_;
+        const float factor = total > extent && total > 0 ? extent / total : 1;
+        const float minimum = firstMinimum_ * factor;
+        return std::clamp(first, minimum, std::max(minimum, extent - secondMinimum_ * factor));
+    }
+    float SplitPanel::ResolveFirstSize(float extent) const
+    {
+        const float first = trailing_
+                                ? extent - (adjusted_ ? trailingSize_ : std::min(trailingSize_, extent * trailingLimit_))
+                                : extent * ratio_;
+        return ClampFirstSize(first, extent);
+    }
     void SplitPanel::SetOrientation(Orientation value)
     {
         if (orientation_ == value)
@@ -367,16 +382,17 @@ namespace LWSUI
     void SplitPanel::OnArrange()
     {
         const auto b = Bounds();
-        if (dragging_ && (arrangedSize_.width != b.width || arrangedSize_.height != b.height))
-            CancelDrag();
+        const bool rebaseDrag = dragging_ && (arrangedSize_.width != b.width || arrangedSize_.height != b.height);
         arrangedSize_ = {b.width, b.height};
         const bool horizontal = orientation_ == Orientation::Horizontal;
-        const float extent = Extent(), total = firstMinimum_ + secondMinimum_;
-        const float factor = total > extent && total > 0 ? extent / total : 1;
-        firstSize_ = std::clamp(
-            trailing_ ? extent - (adjusted_ ? trailingSize_ : std::min(trailingSize_, extent * trailingLimit_))
-                      : extent * ratio_,
-            firstMinimum_ * factor, std::max(firstMinimum_ * factor, extent - secondMinimum_ * factor));
+        const float extent = Extent();
+        firstSize_ = ResolveFirstSize(extent);
+        if (rebaseDrag)
+        {
+            // A live window resize changes the split's extent; keep the drag active and continue from its new grip.
+            start_ = lastPointer_;
+            startFirst_ = firstSize_;
+        }
         const float divider = std::min(dividerSize_, horizontal ? b.width : b.height);
         const auto rect = [&](float start, float length)
         { return horizontal ? Rect{b.x + start, b.y, length, b.height} : Rect{b.x, b.y + start, b.width, length}; };
@@ -406,6 +422,7 @@ namespace LWSUI
         savedTrailing_ = trailingSize_;
         savedAdjusted_ = adjusted_;
         start_ = position;
+        lastPointer_ = position;
         startFirst_ = firstSize_;
         grip_->Grab();
         Invalidate();
@@ -415,9 +432,7 @@ namespace LWSUI
         const float extent = Extent();
         if (extent <= 0)
             return;
-        const float total = firstMinimum_ + secondMinimum_, factor = total > extent && total > 0 ? extent / total : 1;
-        const float first = std::clamp(startFirst_ + delta, firstMinimum_ * factor,
-                                       std::max(firstMinimum_ * factor, extent - secondMinimum_ * factor));
+        const float first = ClampFirstSize(startFirst_ + delta, extent);
         ratio_ = first / extent;
         trailingSize_ = extent - first;
         adjusted_ = true;
@@ -428,10 +443,13 @@ namespace LWSUI
     {
         if (!dragging_)
             return;
+        const float extent = Extent();
+        // A resize can change the ratio of a fixed-size pane even without another pointer move.
+        const float editRatio = phase == EditPhase::Commit && extent > 0 ? ResolveFirstSize(extent) / extent : ratio_;
         dragging_ = false;
         grip_->Release();
         Invalidate();
-        OnEdit.Raise(ratio_, phase);
+        OnEdit.Raise(editRatio, phase);
     }
     void SplitPanel::CancelDrag()
     {

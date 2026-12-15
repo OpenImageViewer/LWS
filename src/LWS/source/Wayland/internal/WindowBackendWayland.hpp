@@ -3,6 +3,7 @@
 #include <optional>
 #include <utility>
 #include <vector>
+#include <span>
 
 #include <LWS/source/internal/Backends.hpp>
 
@@ -77,6 +78,7 @@ namespace LWS
         Result beginFileDrag(const std::filesystem::path&, const internal::DragPreview* preview) override;
         Result repositionPopup(const PopupPlacement& placement) override;
         Result presentBitmap(const BitmapBuffer& bitmap) override;
+        std::expected<BitmapBufferLease, Result> acquireBitmapBuffer(Size pixelSize) override;
         Handle getHandle() const override;
         BackendId backend() const override { return BackendId::Wayland; }
 
@@ -89,7 +91,12 @@ namespace LWS
         void handleText(std::string text);
         void handlePointerEnter(Point position, internal::WaylandSurfaceRole surfaceRole);
         void handlePointerLeave();
+        void handlePointerCaptureLost();
         void handlePointerMotion(Point position, Point delta, internal::WaylandSurfaceRole surfaceRole);
+        // Translate between surfaces in the same subsurface tree.
+        [[nodiscard]] std::optional<Point> pointerOffsetTo(const WindowBackendWayland& target,
+                                                           internal::WaylandSurfaceRole from,
+                                                           internal::WaylandSurfaceRole to) const;
         void handlePointerLockState(bool active);
         void handleRelativePointerMotion(double deltaX, double deltaY);
         void handlePointerButton(MouseButton button, bool pressed, Point position,
@@ -97,10 +104,12 @@ namespace LWS
         void handlePointerWheel(int32_t delta, Point position, internal::WaylandSurfaceRole surfaceRole);
         void handleKeyboardFocus(bool focused);
         void handleKey(KeyCode key, bool pressed, bool repeat = false);
-        void handleToplevelConfigure(Size size, bool maximized, bool fullscreen);
+        void handleToplevelConfigure(Size size, bool maximized, bool fullscreen, bool resizing);
         void handleOutputChange(wl_output* output, bool removed);
         void handleMonitorConfigurationChanged();
         void setAppId(const std::string& appId);
+        [[nodiscard]] Result requestFrame();
+        [[nodiscard]] bool hasPendingFrame() const;
         [[nodiscard]] void* surface() const;
         [[nodiscard]] wl_display* display() const;
         [[nodiscard]] double contentScale() const;
@@ -126,7 +135,7 @@ namespace LWS
 
         void applyCursor(CursorShape shape, bool visible);
         void applyClientCursor();
-        void applyFrameCursor(const internal::WaylandFrameHit& hit);
+        void applyFrameCursor(const internal::WaylandFrameHit& hit, bool force = false);
         [[nodiscard]] bool beginResize(internal::WaylandResizeEdge edge);
         [[nodiscard]] bool canResize() const;
         [[nodiscard]] internal::WaylandCaptionMode captionMode() const;
@@ -146,8 +155,10 @@ namespace LWS
         void updateWindowGeometry();
         void updateContentScale();
         void setContentScale(double scale);
-        void updateSubsurfaceInputRegion();
+        void updateSubsurfaceInputRegion(bool commit = true);
         void updateSubsurfacePosition();
+        void setChildrenSynchronized(bool synchronized);
+        void endResizeSynchronization();
         [[nodiscard]] bool showsClientSideDecorations() const;
         [[nodiscard]] bool showsDetachedCaption() const;
         [[nodiscard]] bool isCaptionDoubleClick(uint32_t time, Point position);
@@ -173,6 +184,7 @@ namespace LWS
         uint32_t fClientPointerButtons = 0;
         bool fPointerLockRequested = false;
         bool fPointerLockActive = false;
+        bool fFrameResizeActive = false;
         bool fDragAndDropEnabled = false;
         double fRelativeRemainderX = 0.0;
         double fRelativeRemainderY = 0.0;

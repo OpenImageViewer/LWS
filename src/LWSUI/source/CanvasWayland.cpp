@@ -2,6 +2,7 @@
 #include "CanvasLayoutKey.hpp"
 #include <LWSUI/TextEditing.hpp>
 #include <LWS/Bitmap.hpp>
+#include <LWS/Window.hpp>
 #include <algorithm>
 #include <climits>
 #include <stdexcept>
@@ -44,6 +45,9 @@ namespace LWSUI
             context = cairo_create(surface);
         }
         std::vector<std::byte> pixels;
+        LWS::BitmapBufferLease windowBuffer;
+        std::span<std::byte> outputPixels;
+        LWS::Window* windowTarget = nullptr;
         cairo_surface_t* surface = nullptr;
         cairo_t* context = nullptr;
         using LayoutPtr = std::unique_ptr<PangoLayout, decltype(&g_object_unref)>;
@@ -62,7 +66,9 @@ namespace LWSUI
         {
             const internal::LayoutKeyView key{text, wrap ? width : 100000.f, font, wrap, direction};
             if (auto found = layouts.find(key); found != layouts.end())
+            {
                 return found->second.get();
+            }
             // Bound memory with simple eviction. An LRU needs extra ownership and
             // recency bookkeeping; defer it until measured cache churn warrants it.
             if (layouts.size() > 512)
@@ -95,9 +101,10 @@ namespace LWSUI
     };
     Canvas::Canvas() : impl_(std::make_unique<Impl>()) {}
     Canvas::~Canvas() = default;
-    bool Canvas::SetWindowTarget(LWS::Window&)
+    bool Canvas::SetWindowTarget(LWS::Window& window)
     {
-        return false;
+        impl_->windowTarget = &window;
+        return true;
     }
     void Canvas::Begin(int width, int height, LWS::ContentScale scale)
     {
@@ -106,17 +113,48 @@ namespace LWSUI
         height = std::max(1, height);
         if (width != c.width || height != c.height)
         {
+            // Drop Cairo's old reference before acquiring a differently sized backend buffer,
+            // since that acquisition may retire the old shared-memory mapping.
+            if (c.context)
+            {
+                cairo_destroy(c.context);
+                c.context = nullptr;
+            }
+            if (c.surface)
+            {
+                cairo_surface_destroy(c.surface);
+                c.surface = nullptr;
+            }
+            c.outputPixels = {};
+            c.windowBuffer = {};
+        }
+        LWS::BitmapBufferLease windowBuffer;
+        std::span<std::byte> pixels;
+        if (c.windowTarget)
+            if (auto acquired = c.windowTarget->AcquireBitmapBuffer({width, height}); acquired)
+            {
+                windowBuffer = std::move(*acquired);
+                pixels = windowBuffer.Pixels();
+            }
+        if (pixels.empty())
+        {
+            c.pixels.resize(size_t(width) * size_t(height) * 4);
+            pixels = c.pixels;
+        }
+        if (width != c.width || height != c.height || pixels.data() != c.outputPixels.data())
+        {
             if (c.context)
                 cairo_destroy(c.context);
             if (c.surface)
                 cairo_surface_destroy(c.surface);
-            c.pixels.resize(size_t(width) * size_t(height) * 4);
-            c.surface = cairo_image_surface_create_for_data(reinterpret_cast<unsigned char*>(c.pixels.data()),
+            c.surface = cairo_image_surface_create_for_data(reinterpret_cast<unsigned char*>(pixels.data()),
                                                             CAIRO_FORMAT_ARGB32, width, height, width * 4);
             c.context = cairo_create(c.surface);
+            c.windowBuffer = std::move(windowBuffer);
             if (cairo_status(c.context) != CAIRO_STATUS_SUCCESS)
                 throw std::runtime_error("Cannot create settings canvas");
         }
+        c.outputPixels = pixels;
         cairo_identity_matrix(c.context);
         cairo_scale(c.context, scale.x, scale.y);
         c.width = width;
@@ -343,7 +381,7 @@ namespace LWSUI
     {
         auto& c = *impl_;
         cairo_surface_flush(c.surface);
-        return {c.pixels,
+        return {c.outputPixels,
                 LWS::BitmapPixelFormat::Bgra8Premultiplied,
                 LWS::BitmapRowOrder::TopDown,
                 uint32_t(c.width),

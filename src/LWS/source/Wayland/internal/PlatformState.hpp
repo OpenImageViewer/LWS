@@ -111,6 +111,8 @@ namespace LWS::internal
         [[nodiscard]] wp_cursor_shape_manager_v1* cursorShapeManager() const { return fCursorShapeManager; }
         [[nodiscard]] wl_seat* seat() const { return fSeatController.seat(); }
         [[nodiscard]] uint32_t pointerButtonSerial() const { return fSeatController.pointerButtonSerial(); }
+        void finishPointerDrag() { fSeatController.finishPointerDrag(); }
+        void beginCompositorInteractiveGrab() { fSeatController.beginCompositorInteractiveGrab(); }
         [[nodiscard]] bool supportsDragAndDrop() const { return fDataDeviceController.supported(); }
         [[nodiscard]] int32_t outputScale(wl_output* output) const { return fOutputManager.scale(output); }
 

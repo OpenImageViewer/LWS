@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace LWS
@@ -140,6 +141,10 @@ namespace LWS
                                                        const internal::DragPreview* preview) = 0;
             [[nodiscard]] virtual Result repositionPopup(const PopupPlacement&) { return Result::NotSupported; }
             [[nodiscard]] virtual Result presentBitmap(const BitmapBuffer&) { return Result::NotSupported; }
+            [[nodiscard]] virtual std::expected<BitmapBufferLease, Result> acquireBitmapBuffer(Size)
+            {
+                return std::unexpected(Result::NotSupported);
+            }
             [[nodiscard]] virtual Handle getHandle() const = 0;
             [[nodiscard]] virtual BackendId backend() const = 0;
 

@@ -1,4 +1,5 @@
 #ifdef LWS_TEST_UI
+    #include <catch2/catch_approx.hpp>
     #include <catch2/catch_test_macros.hpp>
     #include <LWSUI/Composites.hpp>
     #include <LWSUI/Menu.hpp>
@@ -2028,6 +2029,53 @@ TEST_CASE("SplitPanel owns panes and clamps resizing in both orientations", "[ui
     REQUIRE(split.Second().Bounds().width == 20);
     REQUIRE(split.Divider().cursor == LWS::CursorShape::SizeEW);
     REQUIRE_THROWS_AS(split.SetRatio(std::numeric_limits<float>::quiet_NaN()), std::invalid_argument);
+}
+TEST_CASE("SplitPanel keeps a divider drag active while its window resizes", "[ui][split][resize]")
+{
+    using namespace LWSUI;
+    SplitPanel split(std::make_unique<Label>("First"), std::make_unique<TextBox>("Second"));
+    split.SetRatio(.5f);
+    split.Measure({200, 208});
+    split.Arrange({0, 0, 200, 208});
+    const float start = split.Divider().Bounds().y + split.Divider().Bounds().height / 2;
+
+    Input down{.kind = InputKind::Down, .y = start};
+    down.button = LWS::MouseButton::Left;
+    REQUIRE(split.Divider().Dispatch(down));
+    REQUIRE(split.Divider().Dispatch({.kind = InputKind::Move, .y = start + 16}));
+    split.Measure({200, 248});
+    split.Arrange({0, 0, 200, 248});
+    REQUIRE(split.Dragging());
+
+    REQUIRE(split.Divider().Dispatch({.kind = InputKind::Move, .y = start + 20}));
+    split.Arrange({0, 0, 200, 248});
+    REQUIRE(split.Dragging());
+    Input up{.kind = InputKind::Up, .y = start + 20};
+    up.button = LWS::MouseButton::Left;
+    REQUIRE(split.Divider().Dispatch(up));
+    REQUIRE_FALSE(split.Dragging());
+    REQUIRE(split.First().Bounds().height > 100);
+}
+TEST_CASE("SplitPanel commits the displayed trailing size after a resize", "[ui][split][resize]")
+{
+    using namespace LWSUI;
+    SplitPanel split(std::make_unique<Label>("First"), std::make_unique<Label>("Second"));
+    split.SetDefaultTrailingSize(100);
+    split.Arrange({0, 0, 200, 308});
+    const float start = split.Divider().Bounds().y + 4;
+    float committedRatio = -1;
+    auto edit = split.OnEdit.Connect(
+        [&](float ratio, EditPhase phase)
+        {
+            if (phase == EditPhase::Commit)
+                committedRatio = ratio;
+        });
+    REQUIRE(split.Divider().Dispatch({.kind = InputKind::Down, .y = start, .button = LWS::MouseButton::Left}));
+    REQUIRE(split.Divider().Dispatch({.kind = InputKind::Move, .y = start - 24}));
+    split.Arrange({0, 0, 200, 388});
+    REQUIRE(split.Second().Bounds().height == 124);
+    REQUIRE(split.Divider().Dispatch({.kind = InputKind::Up, .y = start - 24, .button = LWS::MouseButton::Left}));
+    REQUIRE(committedRatio == Catch::Approx(256.f / 380.f));
 }
 TEST_CASE("Slider value presentation preserves normalized and exact typed editing", "[ui][slider]")
 {

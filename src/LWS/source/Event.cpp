@@ -77,6 +77,10 @@ namespace LWS::internal
     {
         const bool destroying = std::holds_alternative<EventWindowDestroying>(event);
         const bool lifecycle = destroying || std::holds_alternative<EventWindowDestroyed>(event);
+        // Frame pacing and resize transitions drive independent listeners on the same surface.
+        const bool notifyAll = destroying || std::holds_alternative<EventFramePresented>(event) ||
+                               std::holds_alternative<EventResizeStarted>(event) ||
+                               std::holds_alternative<EventResizeEnded>(event);
         // Ordinary nested events see the active list until the outermost dispatch returns. Teardown must also
         // reach newly registered dependents (including timers); Window rejects new registration while destroying,
         // so callbacks cannot structurally change the pending list being visited by lifecycle dispatch.
@@ -98,12 +102,12 @@ namespace LWS::internal
                 catch (...)
                 {
                     platform_.ReportUnhandledException(std::current_exception());
-                    if (destroying)
+                    if (notifyAll)
                         continue;
                     return std::holds_alternative<EventCloseRequested>(event) ? EventResponse::Handled
                                                                               : EventResponse::Unhandled;
                 }
-                if (!destroying && response == EventResponse::Handled)
+                if (!notifyAll && response == EventResponse::Handled)
                     return response;
             }
         }

@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace LWS::internal
@@ -105,7 +106,9 @@ namespace LWS
         /// repositions a mapped popup when xdg-shell version 3 or newer is available; the compositor
         /// resolves the resulting popup geometry.
         /// Win32 submits combined geometry in one native operation. Wayland child position
-        /// and content may take effect on separate commits; completion is not synchronous.
+        /// and content may take effect on separate parent/child commits; a child resize stages
+        /// its viewport and input region together before committing the child surface.
+        /// Completion is not synchronous.
         [[nodiscard]] Result RequestPlacement(const WindowPlacementRequest& request);
         /// Returns logical client size and optional position, using stored values outside creation.
         /// Win32 top-level position is the restored placement in DPI-normalized screen coordinates;
@@ -207,9 +210,12 @@ namespace LWS
         /// Registers a listener before ordinary listeners. Use for framework input handling that must run before
         /// client callbacks can consume an event. The returned connection controls the listener's lifetime.
         [[nodiscard]] std::expected<EventConnection, Result> ListenBeforeUserCallbacks(EventCallback callback);
-        /// Borrows pixels only for this call; the caller may reuse or release them when it returns.
-        /// Wayland copies into reusable shared memory and coalesces pending frames while the compositor is busy.
+        /// Presents pixels borrowed for this call. Wayland copies ordinary source buffers into shared memory;
+        /// a buffer returned by AcquireBitmapBuffer is attached directly and must not be written again until reacquired.
         [[nodiscard]] Result PresentBitmap(const BitmapBuffer& bitmap);
+        /// Acquires writable backend storage. The lease keeps the mapping alive even if the window is destroyed.
+        /// The backend can reuse the buffer after the next acquisition or presentation, so stop writing at that point.
+        [[nodiscard]] std::expected<BitmapBufferLease, Result> AcquireBitmapBuffer(Size pixelSize);
 
       private:
 

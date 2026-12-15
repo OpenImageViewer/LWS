@@ -2,6 +2,7 @@
 #include <LWSUI/Control.hpp>
 #include <LWSUI/Menu.hpp>
 #include <LWS/Window.hpp>
+#include <cstdint>
 #include <expected>
 namespace LWSUI
 {
@@ -143,9 +144,11 @@ namespace LWSUI
         void ReleaseCapture(Control* control);
         void Detached(Control& control);
         void ScheduleUpdate();
+        void Invalidate(bool recalculateLayout, bool scheduleUpdate);
         void UpdateCore(bool processDeferred, bool allowHidden = false);
         bool RenderFrame(bool allowHidden);
         bool Event(const LWS::AnyEvent&);
+        bool IsResizePaintDeferred() const;
         bool InPopup(Control* control) const;
         Control* HitInput(float x, float y) const;
         bool FinishDeparture(Control& control, EditPhase phase);
@@ -193,6 +196,9 @@ namespace LWSUI
         Rect barBounds_, rootBounds_;
         bool layoutDirty_ = true, paintDirty_ = true, updating_ = false;
         bool redrawOnResize_ = false, resizePending_ = false;
+#ifdef LWS_HAS_WAYLAND_BACKEND
+        bool resizeFrameUpdatePosted_ = false;
+#endif
         bool clientFrameBorderVisible_ = false;
         LWS::EventConnection listener_;
 #ifdef LWS_HAS_WIN32_BACKEND

@@ -1053,6 +1053,17 @@ namespace LWS
         return impl_->backend->presentBitmap(bitmap);
     }
 
+    std::expected<BitmapBufferLease, Result> Window::AcquireBitmapBuffer(Size pixelSize)
+    {
+        platform_.AssertCurrentThread();
+        if (!IsCreated() || !IsConfigured())
+            return std::unexpected(Result::InvalidState);
+        if (pixelSize.x <= 0 || pixelSize.y <= 0 ||
+            PixelSize{pixelSize.x, pixelSize.y} != impl_->clientArea.pixels)
+            return std::unexpected(Result::InvalidArgument);
+        return impl_->backend->acquireBitmapBuffer(pixelSize);
+    }
+
     Window* Window::GetOwner() const
     {
         platform_.AssertCurrentThread();

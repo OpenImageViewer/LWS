@@ -40,6 +40,7 @@ namespace LWS::internal
         std::unique_ptr<MappedShmBuffer> iconBuffer;
         std::vector<Transfer> transfers;
         bool sourceFinished = false;
+        bool dropPerformed = false;
         bool bufferReleased = false;
         bool hasIcon = false;
         bool iconDetached = false;
@@ -64,11 +65,27 @@ namespace LWS::internal
         static void cancelled(void* data, wl_data_source*)
         {
             auto& drag = *static_cast<FileDragSource*>(data);
+            auto& controller = *drag.owner;
+            const bool releaseGrab = !drag.dropPerformed;
+            drag.sourceFinished = true;
+            controller.finishFileDragSource(&drag);
+            // Capture-loss listeners can retire windows or start new input. Dispatch after retiring the source.
+            if (releaseGrab)
+                controller.fPlatform.finishPointerDrag();
+        }
+        static void dropped(void* data, wl_data_source*)
+        {
+            // Drop performed marks the physical release; the destination may still be reading the offered data.
+            auto& drag = *static_cast<FileDragSource*>(data);
+            if (!std::exchange(drag.dropPerformed, true))
+                drag.owner->fPlatform.finishPointerDrag();
+        }
+        static void finished(void* data, wl_data_source*)
+        {
+            auto& drag = *static_cast<FileDragSource*>(data);
             drag.sourceFinished = true;
             drag.owner->finishFileDragSource(&drag);
         }
-        static void dropped(void*, wl_data_source*) {}
-        static void finished(void* data, wl_data_source*) { cancelled(data, nullptr); }
         static void action(void*, wl_data_source*, uint32_t) {}
         static void released(void* data, wl_buffer*)
         {

@@ -164,43 +164,87 @@ namespace LWS::internal
         return fXkbState != nullptr && ledName != nullptr && xkb_state_led_name_is_active(fXkbState, ledName) > 0;
     }
 
-    void WaylandSeatController::pointerEnter(void* data, wl_pointer*, uint32_t serial, wl_surface* surface,
+    void WaylandSeatController::pointerEnter(void* data, wl_pointer* pointer, uint32_t serial, wl_surface* surface,
                                              wl_fixed_t x, wl_fixed_t y)
     {
         auto& controller = *static_cast<WaylandSeatController*>(data);
-        controller.fPointerEnterSerial = serial;
-        controller.fPointerButtonSerial = 0;
-        controller.fPointerSurface = surface;
-        controller.fPointerPosition = {wl_fixed_to_int(x), wl_fixed_to_int(y)};
-        const WaylandWindowRegistration* registration = controller.fPlatform.findWindowRegistration(surface);
-        if (registration != nullptr)
+        if (controller.fCompositorInteractiveGrab)
         {
-            controller.fPointerWindow = registration->window;
-            controller.fPointerSurfaceRole = registration->role;
-            controller.fPointerWindow->handlePointerEnter(controller.fPointerPosition, controller.fPointerSurfaceRole);
+            // A compositor move or resize can consume button-up. A new enter starts a new pointer focus,
+            // so retire the old grab before applying the cursor with the new enter serial.
+            auto* lostSurface = controller.clearPointerFocus();
+            controller.notifyFocusLoss(lostSurface, nullptr);
+            if (controller.fPointer != pointer || controller.fPointerSurface != nullptr)
+                return;
         }
-        else
+        if (controller.fPointerGrabWindow != nullptr)
         {
-            controller.fPointerWindow = nullptr;
-            controller.fPointerSurfaceRole = WaylandSurfaceRole::Content;
+            // Some compositors report the new focus before ending an implicit grab.
+            // Keep it for release so the next click or wheel event reaches that surface.
+            controller.fPointerFocusLostDuringGrab = true;
+            controller.fPendingPointerSurface = surface;
+            controller.fPendingPointerPosition = {wl_fixed_to_int(x), wl_fixed_to_int(y)};
+            controller.fPendingPointerEnterSerial = serial;
+            return;
         }
+        controller.setPointerFocus(surface, serial, {wl_fixed_to_int(x), wl_fixed_to_int(y)});
     }
 
-    void WaylandSeatController::pointerLeave(void* data, wl_pointer*, uint32_t, wl_surface*)
+    void WaylandSeatController::setPointerFocus(wl_surface* surface, uint32_t serial, Point position)
+    {
+        fPointerEnterSerial = serial;
+        fPointerButtonSerial = 0;
+        fPointerSurface = surface;
+        fPointerPosition = position;
+        const auto* registration = fPlatform.findWindowRegistration(surface);
+        fPointerWindow = registration ? registration->window : nullptr;
+        fPointerSurfaceRole = registration ? registration->role : WaylandSurfaceRole::Content;
+        if (fPointerWindow != nullptr)
+            fPointerWindow->handlePointerEnter(position, fPointerSurfaceRole);
+    }
+
+    void WaylandSeatController::pointerLeave(void* data, wl_pointer*, uint32_t, wl_surface* surface)
     {
         auto& controller = *static_cast<WaylandSeatController*>(data);
-        auto* surface = controller.clearPointerFocus();
-        controller.notifyFocusLoss(surface, nullptr);
+        // A client drag still needs motion and button-up outside its surface. A compositor move or resize
+        // owns those events itself, so its leave ends our grab immediately.
+        if (controller.fPointerGrabWindow != nullptr && !controller.fCompositorInteractiveGrab)
+        {
+            controller.fPointerFocusLostDuringGrab = true;
+            if (controller.fPendingPointerSurface == surface)
+            {
+                controller.fPendingPointerSurface = nullptr;
+                controller.fPendingPointerPosition = {};
+                controller.fPendingPointerEnterSerial = 0;
+            }
+            return;
+        }
+        auto* lostSurface = controller.clearPointerFocus();
+        controller.notifyFocusLoss(lostSurface, nullptr);
     }
 
     void WaylandSeatController::pointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y)
     {
         auto& controller = *static_cast<WaylandSeatController*>(data);
-        const Point position{wl_fixed_to_int(x), wl_fixed_to_int(y)};
+        Point position{wl_fixed_to_int(x), wl_fixed_to_int(y)};
+        if (controller.fPointerGrabWindow != nullptr && controller.fPendingPointerSurface != nullptr)
+        {
+            // Motion uses the surface from the latest enter, even while the pressed control still owns the drag.
+            // Translate before dispatch so crossing onto the image canvas cannot move the divider by its offset.
+            controller.fPendingPointerPosition = position;
+            if (const auto* source = controller.fPlatform.findWindowRegistration(controller.fPendingPointerSurface))
+                if (const auto offset = source->window->pointerOffsetTo(*controller.fPointerGrabWindow, source->role,
+                                                                        controller.fPointerGrabSurfaceRole))
+                    position += *offset;
+        }
         const Point delta{position.x - controller.fPointerPosition.x, position.y - controller.fPointerPosition.y};
         controller.fPointerPosition = position;
-        if (controller.fPointerWindow != nullptr)
-            controller.fPointerWindow->handlePointerMotion(position, delta, controller.fPointerSurfaceRole);
+        auto* target = controller.fPointerGrabWindow != nullptr ? controller.fPointerGrabWindow
+                                                                : controller.fPointerWindow;
+        const auto role = controller.fPointerGrabWindow != nullptr ? controller.fPointerGrabSurfaceRole
+                                                                   : controller.fPointerSurfaceRole;
+        if (target != nullptr)
+            target->handlePointerMotion(position, delta, role);
     }
 
     void WaylandSeatController::pointerButton(void* data, wl_pointer*, uint32_t serial, uint32_t time, uint32_t button,
@@ -209,15 +253,36 @@ namespace LWS::internal
         auto& controller = *static_cast<WaylandSeatController*>(data);
         controller.fPointerButtonSerial = serial;
         controller.fInputSerial = serial;
+        auto* target = controller.fPointerGrabWindow != nullptr ? controller.fPointerGrabWindow
+                                                                : controller.fPointerWindow;
+        const auto role = controller.fPointerGrabWindow != nullptr ? controller.fPointerGrabSurfaceRole
+                                                                   : controller.fPointerSurfaceRole;
         controller.fInputSurface = controller.fPointerSurface;
-        controller.fInputWindow = controller.fPointerWindow;
+        controller.fInputWindow = target;
         controller.fInputFromKeyboard = false;
         const auto mouseButton = mouseButtonFromLinux(button);
-        if (controller.fPointerWindow != nullptr && mouseButton.has_value())
+        const bool pressed = buttonState == WL_POINTER_BUTTON_STATE_PRESSED;
+        if (pressed && controller.fPointerGrabWindow == nullptr && controller.fPointerWindow != nullptr)
         {
-            controller.fPointerWindow->handlePointerButton(*mouseButton, buttonState == WL_POINTER_BUTTON_STATE_PRESSED,
-                                                           controller.fPointerPosition, controller.fPointerSurfaceRole,
-                                                           time);
+            controller.fPointerGrabWindow = controller.fPointerWindow;
+            controller.fPointerGrabSurfaceRole = controller.fPointerSurfaceRole;
+        }
+        if (pressed)
+            controller.fPressedPointerButtons.insert(button);
+        if (target != nullptr && mouseButton.has_value())
+        {
+            target->handlePointerButton(*mouseButton, pressed, controller.fPointerPosition, role, time);
+        }
+        if (!pressed)
+        {
+            controller.fPressedPointerButtons.erase(button);
+            if (controller.fPressedPointerButtons.empty() && controller.fPointerGrabWindow != nullptr)
+            {
+                controller.fPointerGrabWindow = nullptr;
+                controller.fCompositorInteractiveGrab = false;
+                if (controller.fPointerFocusLostDuringGrab)
+                    controller.restorePointerFocusAfterGrab();
+            }
         }
     }
 
@@ -457,6 +522,12 @@ namespace LWS::internal
                                                               { return keyCodeFromLinux(scanCode) == key; });
     }
 
+    void WaylandSeatController::beginCompositorInteractiveGrab()
+    {
+        if (fPointerGrabWindow != nullptr)
+            fCompositorInteractiveGrab = true;
+    }
+
     void WaylandSeatController::applyCursor(WindowBackendWayland& window, CursorShape shape, const Bitmap* bitmap,
                                             Point hotspot, bool visible)
     {
@@ -598,6 +669,19 @@ namespace LWS::internal
         }
         if (fPointerWindow == &window)
             std::ignore = clearPointerFocus();
+        if (fPointerGrabWindow == &window)
+        {
+            fPointerGrabWindow = nullptr;
+            fPressedPointerButtons.clear();
+            fPointerFocusLostDuringGrab = false;
+            fCompositorInteractiveGrab = false;
+        }
+        if (fPendingPointerSurface == window.surface())
+        {
+            fPendingPointerSurface = nullptr;
+            fPendingPointerPosition = {};
+            fPendingPointerEnterSerial = 0;
+        }
         if (fPointerWheelWindow == &window)
         {
             fPointerWheelFrame.clear();
@@ -615,6 +699,13 @@ namespace LWS::internal
     {
         auto* window = std::exchange(fPointerWindow, nullptr);
         auto* surface = window ? static_cast<wl_surface*>(window->surface()) : nullptr;
+        fPointerGrabWindow = nullptr;
+        fPressedPointerButtons.clear();
+        fPointerFocusLostDuringGrab = false;
+        fCompositorInteractiveGrab = false;
+        fPendingPointerSurface = nullptr;
+        fPendingPointerPosition = {};
+        fPendingPointerEnterSerial = 0;
         fPointerSurface = nullptr;
         fPointerSurfaceRole = WaylandSurfaceRole::Content;
         fPointerButtonSerial = 0;
@@ -632,6 +723,37 @@ namespace LWS::internal
         // The first callback can destroy this target or give it focus on a new seat.
         if (auto* window = fPlatform.findWindow(keyboardSurface); window && window != fKeyboardWindow)
             window->handleKeyboardFocus(false);
+    }
+
+    void WaylandSeatController::finishPointerDrag()
+    {
+        auto* grabWindow = std::exchange(fPointerGrabWindow, nullptr);
+        fCompositorInteractiveGrab = false;
+        fPointerButtonSerial = 0;
+        if (grabWindow == nullptr && fPressedPointerButtons.empty())
+            return;
+
+        // Wayland DND takes over the pointer and can consume the physical button release. Clear the implicit grab
+        // as soon as the user drops or cancels so later clicks do not remain part of the thumbnail drag.
+        fPressedPointerButtons.clear();
+        if (fPointerFocusLostDuringGrab)
+            restorePointerFocusAfterGrab();
+        else if (grabWindow != nullptr)
+            grabWindow->handlePointerCaptureLost();
+    }
+
+    void WaylandSeatController::restorePointerFocusAfterGrab()
+    {
+        auto* pendingSurface = fPendingPointerSurface;
+        const Point position = fPendingPointerPosition;
+        const uint32_t serial = fPendingPointerEnterSerial;
+        const auto* pointer = fPointer;
+        auto* lostSurface = clearPointerFocus();
+        notifyFocusLoss(lostSurface, nullptr);
+        // Capture-loss listeners can process new input or remove the pending surface.
+        if (pointer == fPointer && fPointerSurface == nullptr &&
+            pendingSurface != nullptr && fPlatform.findWindowRegistration(pendingSurface) != nullptr)
+            setPointerFocus(pendingSurface, serial, position);
     }
 
     void WaylandSeatController::reset()

@@ -32,6 +32,13 @@ namespace LWS
         uint32_t rowPitch = 0;
     };
 
+    struct BitmapBufferLease
+    {
+        std::shared_ptr<std::byte> storage;
+        size_t size = 0;
+        [[nodiscard]] std::span<std::byte> Pixels() const { return {storage.get(), size}; }
+    };
+
     class Bitmap;
     using BitmapSharedPtr = std::shared_ptr<Bitmap>;
 

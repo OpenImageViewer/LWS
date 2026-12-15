@@ -220,7 +220,9 @@ request or nonpositive supplied size is invalid. Combined Win32 movement/resizin
 redraw and callbacks retain their own timing. Placement does not issue a show-state request or override one made
 by a geometry listener. Wayland top-level positions cannot be set or queried, so an explicit
 position returns `NotSupported` without applying an accompanying resize. Wayland child position and content can take
-effect on separate parent/child commits. `GetPlacement()` returns optional position and logical client size; it does
+effect on separate parent/child commits. A child resize stages its viewport destination and input region before one
+child-surface commit; synchronized subsurfaces apply that state on a later parent commit, even when the child reuses
+its current buffer. `GetPlacement()` returns optional position and logical client size; it does
 not promise an atomic native observation. Win32 top-level position follows the restored placement in DPI-normalized
 screen coordinates, matching position requests, while child positions are relative to their parent's client area.
 
@@ -633,11 +635,14 @@ the same 500 ms / five-logical-pixel policy as its client-side caption.
 
 ### Live resize redraw
 
-`UIHost::SetRedrawOnResize(true)` opts into synchronous layout and presentation on
-each client-size notification. The default is false; the application decides
-whether its rendering workload can afford live resizing. No hardware detection or
-frame-rate cap is applied. This also works inside Windows' native resize loop,
-where queued updates may otherwise wait until resizing finishes.
+`UIHost::SetRedrawOnResize(true)` enables live layout and presentation. Windows
+updates during its native resize loop. On Wayland, size notifications and queued
+UI invalidations share the same frame pacing. While a compositor callback is
+pending, deferred control work can run and the next paint uses the newest size.
+Wayland reports interactive resize start and end from xdg-shell configure state,
+including transitions that leave the dimensions unchanged. Applications with
+synchronized child content can use `Wayland::RequestFrame` to get a compositor
+callback when the parent's bitmap is unchanged.
 
 The live path does not execute posted application work or reap retired controls.
 Nested size/layout changes retry a current frame without recursive rendering;
@@ -717,8 +722,9 @@ stacks them. `First()`, `Second()`, and `Divider()` expose the owned roles.
 `SetRatio()` selects the initial proportion, `SetMinimumSizes()` constrains panes,
 and `SetDefaultTrailingSize(size, maximumFraction)` supports a preferred details
 area. A user drag may exceed that initial fraction cap. When the available extent
-is too small, pane minima scale proportionally. Dragging preserves editor focus;
-Escape, detachment, or resizing cancels a drag. Tab/arrow keys resize a focused
+is too small, pane minima scale proportionally. A layout size change keeps the
+drag active and rebases it to the arranged divider. Escape or detachment cancels
+the drag. Tab/arrow keys resize a focused
 divider; Home/double-click restores its configured default. `OnEdit` reports
 preview/commit/cancel. Layout state is in memory only.
 

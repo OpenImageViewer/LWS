@@ -92,6 +92,18 @@ namespace LWS
     struct EventPaint
     {
     };
+    /// A committed Wayland surface frame reached a compositor repaint opportunity. Delivered to all listeners.
+    struct EventFramePresented
+    {
+    };
+    /// Wayland entered an interactive toplevel resize, even if the client size is unchanged. Delivered to all listeners.
+    struct EventResizeStarted
+    {
+    };
+    /// Wayland ended the interactive resize. The final client size has been published. Delivered to all listeners.
+    struct EventResizeEnded
+    {
+    };
     struct EventDragDropFile
     {
         std::filesystem::path fileName;
@@ -115,7 +127,8 @@ namespace LWS
     using AnyEvent = std::variant<
         EventClientAreaSizeChanged, EventMove, EventMonitorConfigurationChanged, EventCloseRequested,
         EventWindowDestroyed, EventFocusGained, EventFocusLost, EventShowStateChanged, EventKeyDown, EventKeyUp,
-        EventMouseMove, EventMouseButton, EventMouseWheel, EventPaint, EventDragDropFile, EventWindowDestroying,
+        EventMouseMove, EventMouseButton, EventMouseWheel, EventPaint, EventFramePresented, EventResizeStarted,
+        EventResizeEnded, EventDragDropFile, EventWindowDestroying,
         EventTextInput, EventMouseLeave, EventMouseCaptureLost, EventPopupDismissed, EventSnappingStateChanged>;
 
     enum class EventResponse

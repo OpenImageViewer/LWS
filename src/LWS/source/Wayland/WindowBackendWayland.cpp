@@ -100,6 +100,13 @@ namespace LWS
                 presented->owner.releasePresentedBuffer(presented);
             }
 
+            void detach()
+            {
+                // A drawing lease can keep the mapping alive beyond the Wayland connection.
+                if (storage.buffer)
+                    wl_buffer_destroy(std::exchange(storage.buffer, nullptr));
+            }
+
             NativeState& owner;
             internal::MappedShmBuffer storage;
             uint32_t width = 0;
@@ -112,6 +119,7 @@ namespace LWS
             Size size{};
             bool maximized = false;
             bool fullscreen = false;
+            bool resizing = false;
         };
 
         explicit NativeState(WindowBackendWayland& window) : owner(window) {}
@@ -120,7 +128,11 @@ namespace LWS
         {
             releasePointerLock();
             releaseBuffer();
+            if (frameCallback != nullptr)
+                wl_callback_destroy(frameCallback);
             captionBuffers.clear();
+            for (auto& buffer : presentedBuffers)
+                buffer->detach();
             presentedBuffers.clear();
             if (transparentBuffer != nullptr)
                 wl_buffer_destroy(transparentBuffer);
@@ -199,6 +211,15 @@ namespace LWS
             bufferReleased = true;
         }
 
+        static void frameDone(void* data, wl_callback* callback, uint32_t)
+        {
+            auto& state = *static_cast<NativeState*>(data);
+            if (state.frameCallback != callback)
+                return;
+            wl_callback_destroy(std::exchange(state.frameCallback, nullptr));
+            std::ignore = state.owner.dispatchEvent(EventFramePresented{});
+        }
+
         void releaseCaptionBuffer(CaptionBuffer* releasedBuffer)
         {
             releasedBuffer->busy = false;
@@ -206,8 +227,22 @@ namespace LWS
                 owner.paintCaption();
         }
 
+        bool ensureFrameCallback()
+        {
+            if (frameCallback == nullptr)
+            {
+                frameCallback = wl_surface_frame(surface);
+                if (frameCallback == nullptr)
+                    return false;
+                static constexpr wl_callback_listener listener{.done = frameDone};
+                wl_callback_add_listener(frameCallback, &listener, this);
+            }
+            return true;
+        }
+
         void submitBitmap(PresentedBuffer& presented)
         {
+            ensureFrameCallback();
             presented.busy = true;
             wl_surface_attach(surface, presented.storage.buffer, 0, 0);
             if (wl_surface_get_version(surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
@@ -222,6 +257,18 @@ namespace LWS
             releasedBuffer->busy = false;
             if (pendingBitmap != nullptr)
                 owner.presentPendingBitmap();
+        }
+
+        void retireUnusedBitmapBuffers(uint32_t width, uint32_t height)
+        {
+            std::erase_if(presentedBuffers, [&](const auto& buffer)
+            {
+                if (buffer->busy || buffer.get() == pendingBitmap ||
+                    (buffer->width == width && buffer->height == height))
+                    return false;
+                buffer->detach();
+                return true;
+            });
         }
 
         bool createToplevelRole()
@@ -277,6 +324,7 @@ namespace LWS
             shellSurface = nullptr;
             pendingToplevelConfigure.reset();
             configured = false;
+            sizeMetricsPublished = false;
             owner.fIconApplied = false;
         }
 
@@ -326,13 +374,19 @@ namespace LWS
         {
             auto& state = *static_cast<NativeState*>(data);
             WindowBackendWayland& owner = state.owner;
+            const bool wasConfigured = state.configured;
+            const Size previousSize = owner.fSize;
+            const Size previousFramebuffer = owner.getFramebufferSize();
+            const WindowShowState previousDisplayState = owner.fDisplayState;
+            const bool previousFullscreen = owner.fFullScreen;
             xdg_surface_ack_configure(surface, serial);
             state.configured = true;
             if (state.pendingToplevelConfigure.has_value())
             {
                 const ToplevelConfigure configure = *state.pendingToplevelConfigure;
                 state.pendingToplevelConfigure.reset();
-                state.owner.handleToplevelConfigure(configure.size, configure.maximized, configure.fullscreen);
+                owner.handleToplevelConfigure(configure.size, configure.maximized, configure.fullscreen,
+                                              configure.resizing);
             }
             else if (state.pendingPopupConfigure.has_value())
             {
@@ -345,17 +399,24 @@ namespace LWS
                     // The compositor echoed the requested popup size. Mirror the toplevel path so the first
                     // configure still publishes metrics and marks the client window configured.
                     const Size framebuffer = owner.getFramebufferSize();
+                    state.sizeMetricsPublished = true;
                     std::ignore = owner.dispatchEvent(
                         EventClientAreaSizeChanged{{{size.x, size.y}, PixelSize{framebuffer.x, framebuffer.y}}});
                 }
             }
             if (owner.fNativeState == nullptr)
                 return;
-            if (owner.fEraseBackground)
+            const bool surfaceChanged = !wasConfigured || previousSize != owner.fSize ||
+                                        previousFramebuffer != owner.getFramebufferSize() ||
+                                        previousDisplayState != owner.fDisplayState ||
+                                        previousFullscreen != owner.fFullScreen;
+            if (surfaceChanged && owner.fEraseBackground)
                 owner.paintBackground();
-            else
+            else if (surfaceChanged && previousSize == owner.fSize &&
+                     previousFramebuffer == owner.getFramebufferSize())
                 owner.dispatchEvent(EventPaint{});
-            owner.paintCaption();
+            if (surfaceChanged && owner.fNativeState != nullptr)
+                owner.paintCaption();
         }
 
         static void toplevelConfigure(void* data, xdg_toplevel*, int32_t width, int32_t height, wl_array* states)
@@ -364,17 +425,20 @@ namespace LWS
 
             bool maximized = false;
             bool fullscreen = false;
+            bool resizing = false;
             const auto* item = static_cast<const uint32_t*>(states->data);
             const auto* end = item + states->size / sizeof(uint32_t);
             for (; item != end; ++item)
             {
                 maximized |= *item == XDG_TOPLEVEL_STATE_MAXIMIZED;
                 fullscreen |= *item == XDG_TOPLEVEL_STATE_FULLSCREEN;
+                resizing |= *item == XDG_TOPLEVEL_STATE_RESIZING;
             }
             state.pendingToplevelConfigure = ToplevelConfigure{
                 .size = {width, height},
                 .maximized = maximized,
                 .fullscreen = fullscreen,
+                .resizing = resizing,
             };
         }
 
@@ -458,16 +522,19 @@ namespace LWS
         internal::WaylandDecorationMode decorationMode = internal::WaylandDecorationMode::None;
         internal::MappedShmBuffer background;
         bool configured = false;
+        bool interactiveResize = false;
+        bool sizeMetricsPublished = false;
         bool bufferReleased = true;
         Size backgroundSize{};
         bool repaintPending = false;
         bool captionRepaintPending = false;
         // Borrows one idle entry in presentedBuffers; it has not been submitted to the compositor.
         PresentedBuffer* pendingBitmap = nullptr;
+        PresentedBuffer* renderingBuffer = nullptr;
         std::optional<ToplevelConfigure> pendingToplevelConfigure;
         std::optional<Size> pendingPopupConfigure;
         std::vector<std::unique_ptr<CaptionBuffer>> captionBuffers;
-        std::vector<std::unique_ptr<PresentedBuffer>> presentedBuffers;
+        std::vector<std::shared_ptr<PresentedBuffer>> presentedBuffers;
         std::optional<CursorShape> frameCursorShape;
         std::optional<Rect> inputRect;
         int32_t captionWidth = 0;
@@ -478,6 +545,7 @@ namespace LWS
         wp_viewport* viewport = nullptr;
         wp_viewport* captionViewport = nullptr;
         wl_buffer* transparentBuffer = nullptr;
+        wl_callback* frameCallback = nullptr;
     };
 
     WindowBackendWayland::WindowBackendWayland(Window& owner, internal::WaylandPlatformState& platform)
@@ -504,7 +572,6 @@ namespace LWS
         {
             return Result::PlatformNotInitialized;
         }
-
         fOwnerBackend = dynamic_cast<WindowBackendWayland*>(config.owner);
         fTitle = config.title;
         fWindowStyles = config.styles;
@@ -641,6 +708,8 @@ namespace LWS
 
     void WindowBackendWayland::destroy()
     {
+        fFrameResizeActive = false;
+        setChildrenSynchronized(false);
         fModalInputDepth = 0;
         fIconApplied = false;
         fWindowIcon.reset();
@@ -769,6 +838,8 @@ namespace LWS
         {
             fVisible = false;
             fNativeState->pendingBitmap = nullptr;
+            if (auto* callback = std::exchange(fNativeState->frameCallback, nullptr))
+                wl_callback_destroy(callback);
             if (isPopup())
             {
                 // Releasing the role unmaps the popup outright. A null-buffer commit would instead leave a
@@ -807,6 +878,7 @@ namespace LWS
                 // handshake on compositors which do not reconfigure an existing unmapped role.
                 // The borrowed wl_surface and its renderer/buffer resources remain stable.
                 fNativeState->releaseShellRole();
+                endResizeSynchronization();
             }
         }
     }
@@ -965,12 +1037,19 @@ namespace LWS
             if (fNativeState != nullptr)
                 fNativeState->pendingBitmap = nullptr;
             updateWindowGeometry();
-            updateSubsurfaceInputRegion();
+            const bool geometryOnlyChildCommit = isChildWindow() && !fEraseBackground &&
+                                                 fNativeState != nullptr && fNativeState->surface != nullptr;
+            // Stage viewport size and input region, then commit the child once. A synchronized
+            // subsurface applies both changes on the next parent commit, even when it reuses its buffer.
+            updateSubsurfaceInputRegion(!geometryOnlyChildCommit);
+            if (geometryOnlyChildCommit)
+                wl_surface_commit(fNativeState->surface);
             paintBackground();
             paintCaption();
             if (fNativeState != nullptr && fNativeState->configured)
             {
                 const Size framebuffer = getFramebufferSize();
+                fNativeState->sizeMetricsPublished = true;
                 std::ignore = dispatchEvent(
                     EventClientAreaSizeChanged{{{fSize.x, fSize.y}, PixelSize{framebuffer.x, framebuffer.y}}});
             }
@@ -1109,8 +1188,9 @@ namespace LWS
         return fEraseBackground;
     }
 
-    void WindowBackendWayland::handleToplevelConfigure(Size size, bool maximized, bool fullscreen)
+    void WindowBackendWayland::handleToplevelConfigure(Size size, bool maximized, bool fullscreen, bool resizing)
     {
+        const Size previousSize = fSize;
         updateContentScale();
         if (fNativeState == nullptr)
             return;
@@ -1146,15 +1226,29 @@ namespace LWS
             fRestoredClientSize.reset();
 
         updateWindowGeometry();
+        // xdg-shell can pause or end a drag without changing the size.
+        const bool wasResizing = fNativeState->interactiveResize;
+        if (resizing && !wasResizing)
+        {
+            fNativeState->interactiveResize = true;
+            setChildrenSynchronized(true);
+            std::ignore = dispatchEvent(EventResizeStarted{});
+            if (fNativeState == nullptr)
+                return;
+        }
         if (displayStateChanged)
             std::ignore = dispatchEvent(EventShowStateChanged{displayState});
-        if (fNativeState != nullptr && fNativeState->configured)
+        if (fNativeState != nullptr && fNativeState->configured &&
+            (!fNativeState->sizeMetricsPublished || fSize != previousSize))
         {
             const Size framebuffer = getFramebufferSize();
+            fNativeState->sizeMetricsPublished = true;
             std::ignore = dispatchEvent(
                 EventClientAreaSizeChanged{{{fSize.x, fSize.y}, PixelSize{framebuffer.x, framebuffer.y}}});
         }
         updateChildInputRegions();
+        if (!resizing && wasResizing)
+            endResizeSynchronization();
     }
 
     void WindowBackendWayland::setFullScreenState(internal::FullScreenState state)
@@ -1206,6 +1300,7 @@ namespace LWS
             return Result::InvalidState;
         if (operation == WindowDragOperation::Move)
         {
+            platform.beginCompositorInteractiveGrab();
             xdg_toplevel_move(fNativeState->toplevel, platform.seat(), platform.pointerButtonSerial());
         }
         else
@@ -1231,6 +1326,7 @@ namespace LWS
                 if (distanceSquared(corners[index]) < distanceSquared(corners[nearest]))
                     nearest = index;
             }
+            platform.beginCompositorInteractiveGrab();
             xdg_toplevel_resize(fNativeState->toplevel, platform.seat(), platform.pointerButtonSerial(),
                                 static_cast<xdg_toplevel_resize_edge>(std::to_underlying(edges[nearest])));
         }
@@ -1256,8 +1352,13 @@ namespace LWS
         fNativeState->releasePointerLock();
         if (locked)
         {
+            // KWin activates pointer constraints on the toplevel surface. Keep relative motion
+            // and the lock lifetime on the canvas that received the pan gesture.
+            const auto* lockTarget = this;
+            while (lockTarget->isChildWindow() && lockTarget->fParentBackend->fNativeState != nullptr)
+                lockTarget = lockTarget->fParentBackend;
             fNativeState->lockedPointer = zwp_pointer_constraints_v1_lock_pointer(
-                platform.pointerConstraints(), fNativeState->surface, platform.pointer(), nullptr,
+                platform.pointerConstraints(), lockTarget->fNativeState->surface, platform.pointer(), nullptr,
                 ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
             fNativeState->relativePointer = zwp_relative_pointer_manager_v1_get_relative_pointer(
                 platform.relativePointerManager(), platform.pointer());
@@ -1364,6 +1465,68 @@ namespace LWS
         return Result::Success;
     }
 
+    std::expected<BitmapBufferLease, Result> WindowBackendWayland::acquireBitmapBuffer(Size pixelSize)
+    {
+        if (fNativeState == nullptr)
+            return std::unexpected(Result::NotCreated);
+        if (!fVisible || !fNativeState->configured)
+            return std::unexpected(Result::InvalidState);
+        const Size framebuffer = getFramebufferSize();
+        if (pixelSize != framebuffer)
+            return std::unexpected(Result::InvalidArgument);
+        if (pixelSize.x <= 0 || pixelSize.y <= 0 ||
+            static_cast<uint64_t>(pixelSize.x) * static_cast<uint64_t>(pixelSize.y) * 4U >
+                static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+            return std::unexpected(Result::Failure);
+
+        auto& buffers = fNativeState->presentedBuffers;
+        fNativeState->renderingBuffer = nullptr;
+        fNativeState->retireUnusedBitmapBuffers(pixelSize.x, pixelSize.y);
+        auto available = std::ranges::find_if(
+            buffers, [&](const auto& buffer)
+            {
+                return !buffer->busy && buffer.get() != fNativeState->pendingBitmap &&
+                       buffer->width == static_cast<uint32_t>(pixelSize.x) &&
+                       buffer->height == static_cast<uint32_t>(pixelSize.y);
+            });
+        std::shared_ptr<NativeState::PresentedBuffer> selected;
+        if (available != buffers.end())
+            selected = *available;
+        else
+        {
+            auto buffer = std::make_shared<NativeState::PresentedBuffer>(*fNativeState);
+            if (!buffer->storage.create(fPlatform.sharedMemory(), pixelSize.x, pixelSize.y))
+                return std::unexpected(Result::Failure);
+            buffer->width = static_cast<uint32_t>(pixelSize.x);
+            buffer->height = static_cast<uint32_t>(pixelSize.y);
+            static constexpr wl_buffer_listener bufferListener{.release = NativeState::PresentedBuffer::released};
+            wl_buffer_add_listener(buffer->storage.buffer, &bufferListener, buffer.get());
+            selected = buffer;
+            buffers.push_back(std::move(buffer));
+        }
+        fNativeState->renderingBuffer = selected.get();
+        auto* pixels = static_cast<std::byte*>(selected->storage.mapping);
+        const auto size = selected->storage.mappingSize;
+        return BitmapBufferLease{std::shared_ptr<std::byte>(std::move(selected), pixels), size};
+    }
+
+    Result WindowBackendWayland::requestFrame()
+    {
+        if (!fNativeState || !fVisible || !fNativeState->configured)
+            return Result::InvalidState;
+        if (fNativeState->frameCallback != nullptr)
+            return Result::Success;
+        if (!fNativeState->ensureFrameCallback())
+            return Result::Failure;
+        wl_surface_commit(fNativeState->surface);
+        return Result::Success;
+    }
+
+    bool WindowBackendWayland::hasPendingFrame() const
+    {
+        return fNativeState != nullptr && fNativeState->frameCallback != nullptr;
+    }
+
     Result WindowBackendWayland::presentBitmap(const BitmapBuffer& bitmap)
     {
         if (fNativeState == nullptr)
@@ -1385,33 +1548,40 @@ namespace LWS
         const size_t bufferSize = tightPitch * bitmap.height;
         auto& presentedBuffers = fNativeState->presentedBuffers;
         fNativeState->pendingBitmap = nullptr;
-        std::erase_if(
-            presentedBuffers, [&](const auto& presented)
-            { return !presented->busy && (presented->width != bitmap.width || presented->height != bitmap.height); });
-        const auto available = std::ranges::find_if(presentedBuffers,
-                                                    [](const auto& presented) { return !presented->busy; });
-
-        NativeState::PresentedBuffer* presented = nullptr;
-        if (available != presentedBuffers.end())
+        NativeState::PresentedBuffer* presented = std::exchange(fNativeState->renderingBuffer, nullptr);
+        const bool directBuffer = presented != nullptr && !presented->busy &&
+                                  presented->width == bitmap.width && presented->height == bitmap.height &&
+                                  presented->storage.mapping == bitmap.pixels.data();
+        if (!directBuffer)
         {
-            presented = available->get();
-        }
-        else
-        {
-            auto newPresented = std::make_unique<NativeState::PresentedBuffer>(*fNativeState);
-            if (!newPresented->storage.create(fPlatform.sharedMemory(), framebuffer.x, framebuffer.y))
-                return Result::Failure;
-            newPresented->width = bitmap.width;
-            newPresented->height = bitmap.height;
-            static constexpr wl_buffer_listener bufferListener{.release = NativeState::PresentedBuffer::released};
-            wl_buffer_add_listener(newPresented->storage.buffer, &bufferListener, newPresented.get());
-            presented = newPresented.get();
-            presentedBuffers.push_back(std::move(newPresented));
+            presented = nullptr;
+            fNativeState->retireUnusedBitmapBuffers(bitmap.width, bitmap.height);
+            const auto available = std::ranges::find_if(
+                presentedBuffers, [&](const auto& buffer)
+                {
+                    return !buffer->busy && buffer.get() != fNativeState->pendingBitmap &&
+                           buffer->width == bitmap.width && buffer->height == bitmap.height;
+                });
+            if (available != presentedBuffers.end())
+                presented = available->get();
+            else
+            {
+                auto newPresented = std::make_shared<NativeState::PresentedBuffer>(*fNativeState);
+                if (!newPresented->storage.create(fPlatform.sharedMemory(), framebuffer.x, framebuffer.y))
+                    return Result::Failure;
+                newPresented->width = bitmap.width;
+                newPresented->height = bitmap.height;
+                static constexpr wl_buffer_listener bufferListener{.release = NativeState::PresentedBuffer::released};
+                wl_buffer_add_listener(newPresented->storage.buffer, &bufferListener, newPresented.get());
+                presented = newPresented.get();
+                presentedBuffers.push_back(std::move(newPresented));
+            }
         }
 
-        // Keep the copying API: callers can reuse their pixels on return, without buffer leases or release
-        // synchronization. Copy even a pending frame directly into shared memory, then submit that same buffer.
-        std::memcpy(presented->storage.mapping, bitmap.pixels.data(), bufferSize);
+        // CanvasWayland can draw directly into this compositor-owned shared memory. Other callers
+        // keep the copying path and may reuse their source pixels as soon as this call returns.
+        if (!directBuffer)
+            std::memcpy(presented->storage.mapping, bitmap.pixels.data(), bufferSize);
         // Up to three busy buffers plus one idle pending buffer; repeated paints reuse that idle entry.
         constexpr int maxSubmittedBuffers = 3;
         const auto submitted = std::ranges::count_if(presentedBuffers, [](const auto& buffer) { return buffer->busy; });
@@ -1458,7 +1628,9 @@ namespace LWS
 
     void WindowBackendWayland::handlePointerLeave()
     {
-        fMouseInside = false;
+        // Button release can already report a leave outside the surface; emit it only once.
+        const bool wasInside = std::exchange(fMouseInside, false);
+        fFrameResizeActive = false;
         if (fNativeState != nullptr)
             fNativeState->frameCursorShape.reset();
         const bool captured = std::exchange(fClientPointerButtons, 0) != 0;
@@ -1467,8 +1639,14 @@ namespace LWS
         if (captured)
             std::ignore = dispatchEvent(EventMouseCaptureLost{});
         // Capture-loss callbacks may destroy the backend or establish new pointer focus.
-        if (auto* window = platform->findWindow(nativeSurface); window && !window->fMouseInside)
+        if (auto* window = platform->findWindow(nativeSurface); wasInside && window && !window->fMouseInside)
             window->dispatchEvent(EventMouseLeave{});
+    }
+
+    void WindowBackendWayland::handlePointerCaptureLost()
+    {
+        if (std::exchange(fClientPointerButtons, 0) != 0)
+            dispatchEvent(EventMouseCaptureLost{});
     }
 
     void WindowBackendWayland::handlePointerMotion(Point position, Point delta,
@@ -1489,6 +1667,27 @@ namespace LWS
         position -= contentOffset();
         fMousePosition = position;
         dispatchEvent(EventMouseMove{position, delta});
+    }
+
+    std::optional<Point> WindowBackendWayland::pointerOffsetTo(const WindowBackendWayland& target,
+                                                               internal::WaylandSurfaceRole from,
+                                                               internal::WaylandSurfaceRole to) const
+    {
+        const auto locate = [](const WindowBackendWayland* window, internal::WaylandSurfaceRole role)
+        {
+            Point origin{0, role == internal::WaylandSurfaceRole::Caption ? -internal::waylandCaptionHeight : 0};
+            while (window->isChildWindow())
+            {
+                origin += window->fPosition + window->fParentBackend->contentOffset();
+                window = window->fParentBackend;
+            }
+            return std::pair{window, origin};
+        };
+        const auto [sourceRoot, sourceOrigin] = locate(this, from);
+        const auto [targetRoot, targetOrigin] = locate(&target, to);
+        if (sourceRoot != targetRoot)
+            return std::nullopt;
+        return sourceOrigin - targetOrigin;
     }
 
     void WindowBackendWayland::handlePointerLockState(bool active)
@@ -1526,6 +1725,13 @@ namespace LWS
         if (inputBlocked())
             return;
         const internal::WaylandFrameHit hit = frameHit(position, surfaceRole);
+        if (!pressed && button == MouseButton::Left && std::exchange(fFrameResizeActive, false))
+        {
+            // The compositor may reset the cursor after interactive resize; reapply it at button release because
+            // some compositors do not send another pointer-enter or motion while the pointer stays on the border.
+            applyFrameCursor(hit, true);
+            return;
+        }
         if (hit.action != internal::WaylandFrameAction::Client && !fClientPointerButtons)
         {
             if (button == MouseButton::Left && pressed)
@@ -1548,12 +1754,13 @@ namespace LWS
                         else if (fNativeState != nullptr && fNativeState->toplevel != nullptr)
                         {
                             auto& platform = fPlatform;
+                            platform.beginCompositorInteractiveGrab();
                             xdg_toplevel_move(fNativeState->toplevel, platform.seat(), platform.pointerButtonSerial());
                         }
                         break;
                     }
                     case internal::WaylandFrameAction::Resize:
-                        std::ignore = beginResize(hit.edge);
+                        fFrameResizeActive = beginResize(hit.edge);
                         break;
                     case internal::WaylandFrameAction::Client:
                         break;
@@ -1679,7 +1886,7 @@ namespace LWS
             fPlatform.applyCursor(*this, CursorShape::Arrow, nullptr, {}, true);
     }
 
-    void WindowBackendWayland::applyFrameCursor(const internal::WaylandFrameHit& hit)
+    void WindowBackendWayland::applyFrameCursor(const internal::WaylandFrameHit& hit, bool force)
     {
         if (fNativeState == nullptr)
             return;
@@ -1711,7 +1918,7 @@ namespace LWS
 
         if (shape.has_value())
         {
-            if (fNativeState->frameCursorShape != shape)
+            if (fNativeState->frameCursorShape != shape || force)
             {
                 fNativeState->frameCursorShape = shape;
                 fPlatform.applyCursor(*this, *shape, nullptr, {}, true);
@@ -1722,6 +1929,8 @@ namespace LWS
             fNativeState->frameCursorShape.reset();
             applyClientCursor();
         }
+        else if (force)
+            applyClientCursor();
     }
 
     bool WindowBackendWayland::beginResize(internal::WaylandResizeEdge edge)
@@ -1733,6 +1942,7 @@ namespace LWS
         if (platform.seat() == nullptr || platform.pointerButtonSerial() == 0)
             return false;
 
+        platform.beginCompositorInteractiveGrab();
         xdg_toplevel_resize(fNativeState->toplevel, platform.seat(), platform.pointerButtonSerial(),
                             static_cast<xdg_toplevel_resize_edge>(std::to_underlying(edge)));
         return true;
@@ -1756,7 +1966,9 @@ namespace LWS
                                                                  fParentBackend->fNativeState->surface);
         if (nativeState.subsurface == nullptr)
             return Result::Failure;
-        wl_subsurface_set_desync(nativeState.subsurface);
+        // A new subsurface starts synchronized. Match children that already belong to this resize.
+        if (!fParentBackend->fNativeState->interactiveResize)
+            wl_subsurface_set_desync(nativeState.subsurface);
         nativeState.configured = true;
         return Result::Success;
     }
@@ -1850,7 +2062,40 @@ namespace LWS
         }
     }
 
-    void WindowBackendWayland::updateSubsurfaceInputRegion()
+    void WindowBackendWayland::setChildrenSynchronized(bool synchronized)
+    {
+        if (fNativeState == nullptr)
+            return;
+        const auto setMode = [synchronized](wl_subsurface* surface)
+        {
+            if (surface == nullptr)
+                return;
+            if (synchronized)
+                wl_subsurface_set_sync(surface);
+            else
+                wl_subsurface_set_desync(surface);
+        };
+        setMode(fNativeState->captionSubsurface);
+        for (WindowBackendWayland* child : fChildBackends)
+            if (child != nullptr && child->fNativeState != nullptr)
+                setMode(child->fNativeState->subsurface);
+    }
+
+    void WindowBackendWayland::endResizeSynchronization()
+    {
+        if (fNativeState == nullptr || !std::exchange(fNativeState->interactiveResize, false))
+            return;
+        setChildrenSynchronized(false);
+        // Apply the desynchronized mode promptly even if the UI has no pending repaint.
+        if (fNativeState->surface != nullptr)
+        {
+            wl_surface_commit(fNativeState->surface);
+            (void)wl_display_flush(fPlatform.display());
+        }
+        std::ignore = dispatchEvent(EventResizeEnded{});
+    }
+
+    void WindowBackendWayland::updateSubsurfaceInputRegion(bool commit)
     {
         if (fNativeState == nullptr || fNativeState->subsurface == nullptr)
             return;
@@ -1879,7 +2124,8 @@ namespace LWS
             wl_region_add(region, topLeft.x, topLeft.y, inputRect.GetWidth(), inputRect.GetHeight());
         wl_surface_set_input_region(fNativeState->surface, region);
         wl_region_destroy(region);
-        wl_surface_commit(fNativeState->surface);
+        if (commit)
+            wl_surface_commit(fNativeState->surface);
         fNativeState->inputRect = inputRect;
     }
 
@@ -1982,6 +2228,7 @@ namespace LWS
         if (fNativeState->configured)
         {
             const Size framebuffer = getFramebufferSize();
+            fNativeState->sizeMetricsPublished = true;
             std::ignore = dispatchEvent(
                 EventClientAreaSizeChanged{{{fSize.x, fSize.y}, PixelSize{framebuffer.x, framebuffer.y}}});
         }

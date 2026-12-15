@@ -43,10 +43,12 @@ namespace LWS::internal
         [[nodiscard]] Point pointerPosition() const { return fPointerPosition; }
         [[nodiscard]] bool isKeyPressed(KeyCode key) const;
         [[nodiscard]] bool isKeyToggled(KeyCode key) const;
+        void beginCompositorInteractiveGrab();
         [[nodiscard]] int pollDescriptor() const { return fKeyRepeatDescriptor; }
         void applyCursor(WindowBackendWayland& window, CursorShape shape, const Bitmap* bitmap, Point hotspot,
                          bool visible);
         void dispatchKeyRepeats();
+        void finishPointerDrag();
         void windowRemoved(WindowBackendWayland& window);
         void reset();
 
@@ -89,6 +91,8 @@ namespace LWS::internal
         void resetKeyboardInput();
         void resetCompositionAndRepeat();
         void clearKeymap();
+        void setPointerFocus(wl_surface* surface, uint32_t serial, Point position);
+        void restorePointerFocusAfterGrab();
         [[nodiscard]] wl_surface* clearPointerFocus();
         void notifyFocusLoss(wl_surface* pointerSurface, wl_surface* keyboardSurface);
         [[nodiscard]] bool keyboardDispatchCurrent(WindowBackendWayland* window, uint64_t generation) const;
@@ -112,6 +116,14 @@ namespace LWS::internal
         xkb_compose_state* fComposeState{};
         WaylandCursorController fCursorController;
         WindowBackendWayland* fPointerWindow = nullptr;
+        WindowBackendWayland* fPointerGrabWindow = nullptr;
+        WaylandSurfaceRole fPointerGrabSurfaceRole = WaylandSurfaceRole::Content;
+        std::unordered_set<uint32_t> fPressedPointerButtons;
+        bool fPointerFocusLostDuringGrab = false;
+        bool fCompositorInteractiveGrab = false;
+        wl_surface* fPendingPointerSurface = nullptr;
+        Point fPendingPointerPosition{};
+        uint32_t fPendingPointerEnterSerial = 0;
         wl_surface* fPointerSurface = nullptr;
         WaylandSurfaceRole fPointerSurfaceRole = WaylandSurfaceRole::Content;
         WindowBackendWayland* fKeyboardWindow = nullptr;
