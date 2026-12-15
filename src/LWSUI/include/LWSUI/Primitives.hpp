@@ -45,6 +45,7 @@ namespace LWSUI
         std::string minimumText;
         Alignment verticalAlignment = Alignment::Start;
         TextTrimming trimming = TextTrimming::None;
+        TextDirection textDirection = TextDirection::Auto;
 
       protected:
 

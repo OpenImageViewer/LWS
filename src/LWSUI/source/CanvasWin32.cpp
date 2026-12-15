@@ -131,10 +131,11 @@ namespace LWSUI
             if (com)
                 CoUninitialize();
         }
-        ComPtr<IDWriteTextLayout> Layout(std::string_view text, float width, const FontSpec& font, bool wrap)
+        ComPtr<IDWriteTextLayout> Layout(std::string_view text, float width, const FontSpec& font, bool wrap,
+                                         TextDirection direction = TextDirection::Auto)
         {
             const auto layoutWidth = wrap ? width : 100000.f;
-            const internal::LayoutKeyView key{text, layoutWidth, font, wrap};
+            const internal::LayoutKeyView key{text, layoutWidth, font, wrap, direction};
             if (auto found = layouts.find(key); found != layouts.end())
                 return found->second;
             constexpr size_t maxCachedLayouts = 512;
@@ -149,8 +150,12 @@ namespace LWSUI
             ComPtr<IDWriteTextLayout> layout;
             Check(fonts->CreateTextLayout(wide.data(), UINT32(wide.size()), format.Get(), std::max(1.f, width),
                                           100000.f, &layout));
-            auto [entry, inserted] = layouts.emplace(internal::LayoutKey{std::string(text), layoutWidth, font, wrap},
-                                                     layout);
+            if (direction != TextDirection::Auto)
+                Check(layout->SetReadingDirection(direction == TextDirection::LeftToRight
+                                                      ? DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+                                                      : DWRITE_READING_DIRECTION_RIGHT_TO_LEFT));
+            auto [entry, inserted] =
+                layouts.emplace(internal::LayoutKey{std::string(text), layoutWidth, font, wrap, direction}, layout);
             if (inserted)
                 layoutOrder.push_back(entry);
             return layout;
@@ -301,12 +306,13 @@ namespace LWSUI
                                             brush, thickness);
     }
     void Canvas::PaintText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                           const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered)
+                           const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered,
+                           TextDirection direction)
     {
         if (text.empty() || width <= 0 || height <= 0)
             return;
         ClipScope clip(*this, x, y, width, height);
-        auto layout = impl_->Layout(text, width, font, wrap);
+        auto layout = impl_->Layout(text, width, font, wrap, direction);
         if (centered)
         {
             DWRITE_OVERHANG_METRICS ink{};

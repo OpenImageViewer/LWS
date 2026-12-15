@@ -10,6 +10,7 @@ namespace LWSUI::internal
         float width;
         FontSpec font;
         bool wrap;
+        TextDirection direction;
     };
     struct LayoutKeyView
     {
@@ -17,6 +18,7 @@ namespace LWSUI::internal
         float width;
         const FontSpec& font;
         bool wrap;
+        TextDirection direction;
     };
     struct LayoutKeyLess
     {
@@ -27,7 +29,8 @@ namespace LWSUI::internal
             const auto leftText = std::string_view(left.text), rightText = std::string_view(right.text);
             if (leftText != rightText)
                 return leftText < rightText;
-            return std::tie(left.width, left.font, left.wrap) < std::tie(right.width, right.font, right.wrap);
+            return std::tie(left.width, left.font, left.wrap, left.direction) <
+                   std::tie(right.width, right.font, right.wrap, right.direction);
         }
     };
 }  // namespace LWSUI::internal

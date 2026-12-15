@@ -177,7 +177,8 @@ namespace LWSUI
         std::string_view HighlightPattern() const;
         std::vector<TextSpan> HighlightSpans(std::string_view text) const;
         void DrawText(Canvas&, std::string_view, float x, float y, float width, float height, LLUtils::Color,
-                      bool wrap = false, bool highlight = true) const;
+                      bool wrap = false, bool highlight = true,
+                      TextDirection direction = TextDirection::Auto) const;
         bool Visible() const { return visible_; }
         bool Enabled() const { return enabled_; }
         bool Hovered() const { return hovered_; }

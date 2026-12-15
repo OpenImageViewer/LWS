@@ -33,7 +33,8 @@ namespace LWSUI
         void StrokeRoundedRect(float x, float y, float width, float height, float radius, float thickness,
                                LLUtils::Color color);
         void Text(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                  const FontSpec& font = {}, bool wrap = false, std::span<const TextSpan> spans = {});
+                  const FontSpec& font = {}, bool wrap = false, std::span<const TextSpan> spans = {},
+                  TextDirection direction = TextDirection::Auto);
         void CenteredText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
                           const FontSpec& font = {}, std::span<const TextSpan> spans = {});
         void Line(float x1, float y1, float x2, float y2, float thickness, LLUtils::Color color);
@@ -114,7 +115,8 @@ namespace LWSUI
         void DrawRoundedStroke(float x, float y, float width, float height, float radius, float thickness,
                                LLUtils::Color color);
         void PaintText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                       const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered);
+                       const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered,
+                       TextDirection direction);
         struct Impl;
         std::unique_ptr<Impl> impl_;
         LWS::ContentScale scale_;

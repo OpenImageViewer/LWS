@@ -57,9 +57,10 @@ namespace LWSUI
                 cairo_surface_destroy(surface);
         }
         // Callers finish using the borrowed layout before the next cache lookup can evict it.
-        PangoLayout* Layout(std::string_view text, float width, const FontSpec& font, bool wrap)
+        PangoLayout* Layout(std::string_view text, float width, const FontSpec& font, bool wrap,
+                            TextDirection direction = TextDirection::Auto)
         {
-            const internal::LayoutKeyView key{text, wrap ? width : 100000.f, font, wrap};
+            const internal::LayoutKeyView key{text, wrap ? width : 100000.f, font, wrap, direction};
             if (auto found = layouts.find(key); found != layouts.end())
                 return found->second.get();
             // Bound memory with simple eviction. An LRU needs extra ownership and
@@ -67,6 +68,13 @@ namespace LWSUI
             if (layouts.size() > 512)
                 layouts.clear();
             PangoLayout* layout = pango_cairo_create_layout(context);
+            if (direction != TextDirection::Auto)
+            {
+                pango_context_set_base_dir(pango_layout_get_context(layout),
+                                           direction == TextDirection::LeftToRight ? PANGO_DIRECTION_LTR
+                                                                                   : PANGO_DIRECTION_RTL);
+                pango_layout_set_auto_dir(layout, FALSE);
+            }
             pango_layout_set_text(layout, text.data(), int(text.size()));
             auto* description = pango_font_description_new();
             pango_font_description_set_family(description, font.family.empty() ? "sans-serif" : font.family.c_str());
@@ -80,7 +88,7 @@ namespace LWSUI
                 pango_layout_set_width(layout, int(width * PANGO_SCALE));
                 pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
             }
-            auto entry = layouts.emplace(internal::LayoutKey{std::string(text), key.width, font, wrap},
+            auto entry = layouts.emplace(internal::LayoutKey{std::string(text), key.width, font, wrap, direction},
                                          LayoutPtr(layout, &g_object_unref));
             return entry.first->second.get();
         }
@@ -153,12 +161,13 @@ namespace LWSUI
         cairo_restore(c);
     }
     void Canvas::PaintText(std::string_view text, float x, float y, float width, float height, LLUtils::Color color,
-                           const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered)
+                           const FontSpec& font, bool wrap, std::span<const TextSpan> spans, bool centered,
+                           TextDirection direction)
     {
         if (text.empty() || width <= 0 || height <= 0)
             return;
         ClipScope clip(*this, x, y, width, height);
-        auto* layout = impl_->Layout(text, width, font, wrap);
+        auto* layout = impl_->Layout(text, width, font, wrap, direction);
         if (centered)
         {
             PangoRectangle ink{};

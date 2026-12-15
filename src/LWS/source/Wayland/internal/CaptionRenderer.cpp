@@ -59,6 +59,10 @@ namespace LWS::internal
         cairo_set_source_rgb(context, 1.0, 1.0, 1.0);
 
         PangoLayout* layout = pango_cairo_create_layout(context);
+        // Window captions follow the platform convention for paragraph order (LTR), while Pango still shapes
+        // embedded Hebrew/Arabic runs in their natural direction.
+        pango_context_set_base_dir(pango_layout_get_context(layout), PANGO_DIRECTION_LTR);
+        pango_layout_set_auto_dir(layout, FALSE);
         pango_layout_set_text(layout, title.data(), static_cast<int>(title.size()));
         pango_layout_set_width(layout, (titleRight - titleLeft) * PANGO_SCALE);
         pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);

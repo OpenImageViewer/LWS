@@ -20,7 +20,8 @@ namespace LWSUI
         const auto textBounds = internal::AlignedTextBounds(c, text,
                                                             {b.x + p, b.y + p, width, std::max(0.f, b.height - 2 * p)},
                                                             Font(), Alignment::Start, verticalAlignment, wrap);
-        DrawText(c, text, textBounds.x, textBounds.y, textBounds.width, textBounds.height, Foreground(), wrap);
+        DrawText(c, text, textBounds.x, textBounds.y, textBounds.width, textBounds.height, Foreground(), wrap, true,
+                 textDirection);
     }
     Size Label::OnMeasure(Size available)
     {

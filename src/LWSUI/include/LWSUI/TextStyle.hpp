@@ -7,6 +7,13 @@
 #include <vector>
 namespace LWSUI
 {
+    enum class TextDirection
+    {
+        Auto,
+        LeftToRight,
+        RightToLeft
+    };
+
     // Logical pixels. Empty family selects the platform UI font.
     struct FontSpec
     {

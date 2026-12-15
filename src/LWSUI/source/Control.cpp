@@ -53,10 +53,10 @@ namespace LWSUI
         return spans;
     }
     void Control::DrawText(Canvas& canvas, std::string_view text, float x, float y, float width, float height,
-                           LLUtils::Color color, bool wrap, bool highlight) const
+                           LLUtils::Color color, bool wrap, bool highlight, TextDirection direction) const
     {
         canvas.Text(text, x, y, width, height, color, Font(), wrap,
-                    highlight ? HighlightSpans(text) : std::vector<TextSpan>{});
+                    highlight ? HighlightSpans(text) : std::vector<TextSpan>{}, direction);
     }
     LLUtils::Color Control::Foreground() const
     {
