@@ -1698,12 +1698,7 @@ namespace LWS
         fRelativeRemainderX = 0.0;
         fRelativeRemainderY = 0.0;
         if (fNativeState != nullptr)
-        {
-            if (active)
-                applyCursor(CursorShape::Arrow, false);
-            else
-                applyClientCursor();
-        }
+            applyClientCursor();
     }
 
     void WindowBackendWayland::handleRelativePointerMotion(double deltaX, double deltaY)
@@ -2219,7 +2214,7 @@ namespace LWS
         }
         updateWindowGeometry();
         if (fPointerLockActive)
-            fPlatform.applyCursor(*this, CursorShape::Arrow, nullptr, {}, false);
+            applyClientCursor();
         else if (fNativeState->frameCursorShape.has_value())
             fPlatform.applyCursor(*this, *fNativeState->frameCursorShape, nullptr, {}, true);
         else
