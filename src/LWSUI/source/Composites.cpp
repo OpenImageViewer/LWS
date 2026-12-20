@@ -160,10 +160,12 @@ namespace LWSUI
                                                        SetValue(choices_[index].value);
                                                        OnChange.Raise(value_);
                                                    });
-        scroll->overlayScrollBar = true;
+        const auto& popupStyle = Host()->PopupStyle();
+        // Keep option hover fills and hit areas out of the scrollbar gutter.
+        // Short lists do not need the gutter and can use the full popup width.
+        scroll->overlayScrollBar = choices_.size() <= popupStyle.menuMaxRows;
         scroll->SetContent(std::move(list));
         auto b = Bounds();
-        const auto& popupStyle = Host()->PopupStyle();
         Host()->OpenPopup(*this, std::move(scroll),
                           {b.x, b.y + b.height, b.width,
                            std::min(popupStyle.menuMaxRows, float(choices_.size())) *

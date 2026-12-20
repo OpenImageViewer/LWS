@@ -44,6 +44,15 @@ namespace LWS::internal
         static void Exercise(Window& owner)
         {
             auto& backend = *static_cast<WindowBackendWayland*>(WindowBackendAccess::Get(owner));
+            std::string text;
+            auto listener = owner.Listen(
+                [&](const AnyEvent& event)
+                {
+                    if (const auto* value = std::get_if<EventTextInput>(&event))
+                        text += value->text;
+                    return EventResponse::Unhandled;
+                });
+            REQUIRE(listener.has_value());
             WaylandPlatformState platform(owner.GetPlatformContext());
             WaylandSeatController seat(platform);
             struct Cleanup
@@ -88,15 +97,6 @@ namespace LWS::internal
             xkb_state_update_mask(seat.fXkbState, 0, 0, 0, 0, 0, 0);
             REQUIRE_FALSE(seat.isKeyToggled(KeyCode::CapsLock));
             seat.fKeyboardWindow = &backend;
-            std::string text;
-            auto listener = owner.Listen(
-                [&](const AnyEvent& event)
-                {
-                    if (const auto* value = std::get_if<EventTextInput>(&event))
-                        text += value->text;
-                    return EventResponse::Unhandled;
-                });
-            REQUIRE(listener.has_value());
             auto press = [&](uint32_t key)
             {
                 WaylandSeatController::keyboardKey(&seat, nullptr, 1, 0, key, WL_KEYBOARD_KEY_STATE_PRESSED);
