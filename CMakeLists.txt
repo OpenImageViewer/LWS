@@ -218,6 +218,8 @@ if(LWS_BUILD_TESTS)
     lws_configure_target(LWSTests)
     if(MSVC)
       target_link_options(LWSTests PRIVATE /SUBSYSTEM:CONSOLE)
+      target_compile_options(Catch2 PRIVATE /std:c++23)
+      target_compile_options(LWSTests PRIVATE /std:c++23)
     endif()
 
     if(LWS_PLATFORM_WAYLAND)
