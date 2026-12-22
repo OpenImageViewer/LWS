@@ -249,8 +249,7 @@ namespace LWS::internal
             wl_data_offer_destroy(controller.fPendingDataOffer);
         controller.fPendingDataOffer = offer;
         controller.fPendingOfferHasUriList = false;
-        controller.fPendingOfferHasUtf8 = false;
-        controller.fPendingOfferHasPlain = false;
+        controller.fPendingOfferMimeTypes.clear();
         static constexpr wl_data_offer_listener offerListener{
             .offer = dataOfferMimeType,
             .source_actions = dataOfferSourceActions,
@@ -264,9 +263,8 @@ namespace LWS::internal
         auto& controller = *static_cast<WaylandDataDeviceController*>(data);
         if (offer == controller.fPendingDataOffer)
         {
+            controller.fPendingOfferMimeTypes.emplace_back(mimeType);
             controller.fPendingOfferHasUriList |= std::strcmp(mimeType, "text/uri-list") == 0;
-            controller.fPendingOfferHasUtf8 |= std::strcmp(mimeType, "text/plain;charset=utf-8") == 0;
-            controller.fPendingOfferHasPlain |= std::strcmp(mimeType, "text/plain") == 0;
         }
     }
 
@@ -350,9 +348,9 @@ namespace LWS::internal
     void WaylandDataDeviceController::dataDeviceSelection(void* data, wl_data_device*, wl_data_offer* offer)
     {
         auto& controller = *static_cast<WaylandDataDeviceController*>(data);
-        controller.fClipboard.setSelection(offer,
-                                           offer == controller.fPendingDataOffer && controller.fPendingOfferHasUtf8,
-                                           offer == controller.fPendingDataOffer && controller.fPendingOfferHasPlain);
+        controller.fClipboard.setSelection(
+            offer, offer == controller.fPendingDataOffer ? std::move(controller.fPendingOfferMimeTypes)
+                                                         : std::vector<std::string>{});
         if (offer == controller.fPendingDataOffer)
         {
             controller.fPendingDataOffer = nullptr;
@@ -411,8 +409,6 @@ namespace LWS::internal
         fDataDevice = nullptr;
         fSeat = nullptr;
         fPendingOfferHasUriList = false;
-        fPendingOfferHasUtf8 = false;
-        fPendingOfferHasPlain = false;
     }
 
     void WaylandDataDeviceController::clearDropTransfer()

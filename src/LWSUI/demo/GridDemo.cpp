@@ -7,6 +7,7 @@
 #include <LWSUI/GridView.hpp>
 #include "GridDemoPresets.hpp"
 #include "ScrollFeedback.hpp"
+#include "PresentedFrameWaiter.hpp"
 #include <LWSUI/Composites.hpp>
 #include <LWSUI/UIHost.hpp>
 #include <fstream>
@@ -764,6 +765,7 @@ int main(int argc, char** argv)
             });
         if (!closing)
             throw std::runtime_error("Cannot register window listener");
+        demo::PresentedFrameWaiter frameWaiter(window, platform, host);
         check(window.SetVisible(true), "Cannot show grid demo");
         applyPreset("comfortable");
         host.Update();
@@ -866,20 +868,37 @@ int main(int argc, char** argv)
                                 const auto originalOptions = grid->Options();
                                 auto fineOptions = originalOptions;
                                 fineOptions.dynamicResolution = true;
+                                fineOptions.centerResolution = ScrollResolution::Pixel;
                                 grid->SetOptions(fineOptions);
                                 sync();
                                 grid->SetPreciseScrollOffset(0, 0);
-                                host.Update();
+                                frameWaiter.SettleLayout();
                                 auto* bar = static_cast<ScrollBar*>(grid->Children()[0].get());
                                 const auto b = bar->Bounds(), area = grid->Bounds();
-                                const float x = b.x + b.width / 2, y = b.y + 2;
+                                const float x = b.x + b.width / 2, y = b.y + 10;
+                                const bool directHit = grid->HitTest(x, y) == bar;
                                 const float inwardX = b.x - area.width * .5f - 1;
                                 pointer({.kind = InputKind::Down, .x = x, .y = y});
+                                const bool dragStarted = bar->ResolutionDragging();
                                 const auto before = grid->PreciseScrollOffset().height;
                                 pointer({.kind = InputKind::Move, .x = inwardX, .y = y});
                                 if (!bar->ResolutionDragging() || bar->ScrollSpeed() >= 100 ||
                                     grid->PreciseScrollOffset().height != before)
-                                    throw std::runtime_error("Small grid did not engage fine scrolling without a jump");
+                                    throw std::runtime_error("Small grid " + item.choice.value + " did not engage fine " +
+                                                             "scrolling (dragging=" +
+                                                             std::to_string(bar->ResolutionDragging()) + ", speed=" +
+                                                             std::to_string(bar->ScrollSpeed()) + ", offset=" +
+                                                             std::to_string(grid->PreciseScrollOffset().height) +
+                                                             ", before=" + std::to_string(before) + ", bar=" +
+                                                             std::to_string(b.x) + "," + std::to_string(b.y) + "," +
+                                                             std::to_string(b.width) + "," +
+                                                             std::to_string(b.height) + ", directHit=" +
+                                                             std::to_string(directHit) + ", visible=" +
+                                                             std::to_string(bar->Visible()) + ", rows=" +
+                                                             std::to_string(grid->Model()->RowCount()) + ", visibleRows=" +
+                                                             std::to_string(grid->VisibleRowCount()) + ", started=" +
+                                                             std::to_string(dragStarted) + ", dynamic=" +
+                                                             std::to_string(grid->Options().dynamicResolution) + ")");
                                 pointer({.kind = InputKind::Move, .x = inwardX, .y = y + 10});
                                 const auto movement = grid->PreciseScrollOffset().height - before;
                                 // Allow native coordinate rounding at each end of the gesture.
@@ -897,7 +916,7 @@ int main(int argc, char** argv)
                                 acceleratedOptions.outwardAcceleration = true;
                                 grid->SetOptions(acceleratedOptions);
                                 sync();
-                                host.Update();
+                                frameWaiter.SettleLayout();
                                 for (size_t axis : {size_t(0), size_t(1)})
                                 {
                                     auto* bar = static_cast<ScrollBar*>(grid->Children()[axis].get());

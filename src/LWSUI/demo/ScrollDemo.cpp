@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include "PresentedFrameWaiter.hpp"
 #include "ScrollFeedback.hpp"
 using namespace LWSUI;
 namespace
@@ -335,6 +336,7 @@ int main(int argc, char** argv)
             return LWS::EventResponse::Unhandled;
         });
         check(bool(closing), "Cannot register window listener");
+        demo::PresentedFrameWaiter frameWaiter(window, platform, host);
         check(window.SetVisible(true) == LWS::Result::Success, "Cannot show window");
         host.Update();
         std::unique_ptr<LWS::Timer> timer;
@@ -388,11 +390,37 @@ int main(int argc, char** argv)
                         host.Route({.kind = InputKind::Up, .x = x, .y = y});
                         host.Update();
                         check(cardSide == expectedSide, "Grid size slider did not commit");
+                        frameWaiter.SettleLayout();
                         scroll->SetScrollOffset(float(cardSide) * 260, float(cardSide) * 120);
+                        if (scroll->ScrollOffset().width == 0 || scroll->ScrollOffset().height == 0)
+                        {
+                            const auto contentBounds = scroll->Content()->Bounds();
+                            const auto viewport = scroll->Viewport();
+                            throw std::runtime_error("Cannot reach resized final card after layout (side=" +
+                                                     std::to_string(cardSide) + ", offset=" +
+                                                     std::to_string(scroll->ScrollOffset().width) + "," +
+                                                     std::to_string(scroll->ScrollOffset().height) + ", content=" +
+                                                     std::to_string(contentBounds.width) + "," +
+                                                     std::to_string(contentBounds.height) + ", viewport=" +
+                                                     std::to_string(viewport.width) + "," +
+                                                     std::to_string(viewport.height) + ")");
+                        }
                         host.Update();
                         const auto previousClicks = clicks;
                         click(*lastButton);
-                        check(clicks == previousClicks + 1, "Cannot interact with the resized final card");
+                        if (clicks != previousClicks + 1)
+                        {
+                            const auto bounds = lastButton->Bounds();
+                            throw std::runtime_error("Cannot interact with resized final card (side=" +
+                                                     std::to_string(cardSide) + ", clicks=" +
+                                                     std::to_string(clicks) + "/" +
+                                                     std::to_string(previousClicks + 1) + ", bounds=" +
+                                                     std::to_string(bounds.x) + "," + std::to_string(bounds.y) +
+                                                     "," + std::to_string(bounds.width) + "," +
+                                                     std::to_string(bounds.height) + ", offset=" +
+                                                     std::to_string(scroll->ScrollOffset().width) + "," +
+                                                     std::to_string(scroll->ScrollOffset().height) + ")");
+                        }
                         scroll->SetScrollOffset(0, 0);
                         host.Update();
                     };
@@ -423,12 +451,24 @@ int main(int argc, char** argv)
                         scroll->SetOptions(acceleratedOptions);
                         scroll->SetScrollOffset(0, 0);
                         sync();
-                        host.Update();
+                        frameWaiter.SettleLayout();
                         host.Route({.kind = InputKind::Down, .x = x, .y = y});
                         const float outwardX = vertical ? b.x + b.width + area.width * .1f : x;
                         const float outwardY = vertical ? y : b.y + b.height + area.height * .1f;
                         host.Route({.kind = InputKind::Move, .x = outwardX, .y = outwardY});
-                        check(bar->ResolutionDragging() && bar->ScrollSpeed() > 399, "Outward acceleration did not engage");
+                        if (!bar->ResolutionDragging() || bar->ScrollSpeed() <= 399)
+                            throw std::runtime_error("Outward acceleration did not engage (axis=" +
+                                                     std::to_string(index) + ", dragging=" +
+                                                     std::to_string(bar->ResolutionDragging()) + ", speed=" +
+                                                     std::to_string(bar->ScrollSpeed()) + ", down=" +
+                                                     std::to_string(x) + "," + std::to_string(y) + ", outward=" +
+                                                     std::to_string(outwardX) + "," + std::to_string(outwardY) +
+                                                     ", bounds=" + std::to_string(b.x) + "," +
+                                                     std::to_string(b.y) + "," + std::to_string(b.width) + "," +
+                                                     std::to_string(b.height) + ", hit=" +
+                                                     std::to_string(scroll->HitTest(x, y) == bar) + ", offset=" +
+                                                     std::to_string(scroll->ScrollOffset().width) + "," +
+                                                     std::to_string(scroll->ScrollOffset().height) + ")");
                         check(progress.speed > 399 && progress.maximum == 400, "Outward feedback did not update");
                         if (snapshot)
                             for (auto theme : {ThemePreset::Dark, ThemePreset::Light, ThemePreset::Warm})

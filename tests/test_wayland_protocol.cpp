@@ -10,6 +10,7 @@
         #include "source/MenuHost.hpp"
     #endif
     #include <LWS/source/internal/WindowBackendAccess.hpp>
+    #include <LWS/source/Wayland/internal/PipeReceive.hpp>
     #include <LWS/source/Wayland/internal/WindowBackendWayland.hpp>
     #include <LWS/source/Wayland/internal/WindowFrame.hpp>
     #include <LWS/TextClipboard.hpp>
@@ -17,6 +18,7 @@
     #include "PortalTestService.hpp"
     #include <condition_variable>
     #include <cstdio>
+    #include <cstring>
     #include <LWS/Wayland/WindowExtensions.hpp>
     #include <wayland-server.h>
     #include <wayland-client.h>
@@ -308,7 +310,9 @@ namespace
         unsigned offerReceives{};
         bool holdOfferReads{};
         std::vector<int> heldOfferReads;
-        void OfferText(std::string text, const char* mime, std::optional<uint32_t> dragSurface = {})
+        void OfferText(std::string text, const char* mime, std::optional<uint32_t> dragSurface = {},
+                       std::vector<std::string> additionalMimes = {},
+                       std::map<std::string, std::string> additionalPayloads = {})
         {
             auto* device = dataDevices.at(0);
             auto* offer = wl_resource_create(wl_resource_get_client(device), &wl_data_offer_interface, 3, 0);
@@ -316,22 +320,33 @@ namespace
             {
                 ProtocolServer& server;
                 std::string text;
+                std::map<std::string, std::string> additionalPayloads;
                 bool finishOutgoingDrag{};
             };
-            auto* payload = new Payload{*this, std::move(text), dragSurface.has_value()};
+            auto* payload = new Payload{*this, std::move(text), std::move(additionalPayloads), dragSurface.has_value()};
             static const struct wl_data_offer_interface implementation{
                 .accept = [](wl_client*, wl_resource*, uint32_t, const char*) {},
                 .receive =
-                    [](wl_client*, wl_resource* resource, const char*, int32_t fd)
+                    [](wl_client*, wl_resource* resource, const char* mimeType, int32_t fd)
                 {
                     auto& payload = *static_cast<Payload*>(wl_resource_get_user_data(resource));
+                        const auto alternate = payload.additionalPayloads.find(mimeType);
+                        const std::string& data = alternate == payload.additionalPayloads.end() ? payload.text
+                                                                                                : alternate->second;
                     ++payload.server.offerReceives;
                     if (payload.server.holdOfferReads)
                     {
                         payload.server.heldOfferReads.push_back(fd);
                         return;
                     }
-                    std::ignore = write(fd, payload.text.data(), payload.text.size());
+                    size_t offset = 0;
+                    while (offset < data.size())
+                    {
+                        const auto count = LWS::internal::writePipe(fd, data.data() + offset, data.size() - offset);
+                        if (count <= 0)
+                            break;
+                        offset += static_cast<size_t>(count);
+                    }
                     close(fd);
                 },
                 .destroy = Destroy,
@@ -353,6 +368,8 @@ namespace
                                            });
             wl_data_device_send_data_offer(device, offer);
             wl_data_offer_send_offer(offer, mime);
+            for (const auto& additionalMime : additionalMimes)
+                wl_data_offer_send_offer(offer, additionalMime.c_str());
             if (dragSurface)
                 wl_data_device_send_enter(device, 150, surfaces.at(*dragSurface)->surface, 0, 0, offer);
             else
@@ -1269,6 +1286,170 @@ TEST_CASE("Wayland seat capability loss and deterministic promotion use real pro
         });
     server.Settle(context);
     SECTION("Existing seat and clipboard lifecycle transitions") {}
+    SECTION("Clipboard MIME receive preserves binary payload and MIME type")
+    {
+        const std::string payload("\x89PNG\r\n\x1a\n\0\xff", 10);
+        server.Invoke([&] { server.OfferText(payload, "text/plain", {}, {"image/png"}); });
+        server.Settle(context);
+        LWS::ClipboardResult outcome = LWS::ClipboardResult::UnknownError;
+        std::string mimeType;
+        std::vector<std::byte> received;
+        LWS::RequestClipboardMimeData(
+            clipboardWindow, {"image/jpeg", "image/png", "text/plain"},
+            [&](auto result, std::string mime, std::vector<std::byte> data)
+            {
+                outcome = result;
+                mimeType = std::move(mime);
+                received = std::move(data);
+                context.RequestQuit();
+            });
+        REQUIRE(context.RunMessageLoop() == LWS::LoopResult::Quit);
+        REQUIRE(outcome == LWS::ClipboardResult::Success);
+        REQUIRE(mimeType == "image/png");
+        REQUIRE(received.size() == payload.size());
+        REQUIRE(std::memcmp(received.data(), payload.data(), payload.size()) == 0);
+        return;
+    }
+    SECTION("Malformed clipboard image data permits a text fallback request")
+    {
+        server.Invoke([&]
+                      { server.OfferText("not a PNG", "image/png", {}, {"text/plain"},
+                                         {{"text/plain", "fallback text"}}); });
+        server.Settle(context);
+        LWS::ClipboardResult outcome = LWS::ClipboardResult::UnknownError;
+        bool imageWasMalformed = false;
+        bool textFallbackReceived = false;
+        LWS::RequestClipboardMimeData(
+            clipboardWindow, {"image/png"},
+            [&](auto imageResult, std::string, std::vector<std::byte> imageData)
+            {
+                imageWasMalformed = imageResult == LWS::ClipboardResult::Success &&
+                                    std::string(reinterpret_cast<const char*>(imageData.data()), imageData.size()) ==
+                                        "not a PNG";
+                LWS::RequestClipboardMimeData(
+                    clipboardWindow, {"text/plain;charset=utf-8", "text/plain"},
+                    [&](auto textResult, std::string mime, std::vector<std::byte> textData)
+                    {
+                        outcome = textResult;
+                        textFallbackReceived = mime == "text/plain" &&
+                                               std::string(reinterpret_cast<const char*>(textData.data()),
+                                                           textData.size()) == "fallback text";
+                        context.RequestQuit();
+                    });
+            });
+        REQUIRE(context.RunMessageLoop() == LWS::LoopResult::Quit);
+        REQUIRE(imageWasMalformed);
+        REQUIRE(outcome == LWS::ClipboardResult::Success);
+        REQUIRE(textFallbackReceived);
+        return;
+    }
+    SECTION("Clipboard MIME request is cancelled with its owner")
+    {
+        server.Invoke([&] { server.OfferText("pending image", "image/png"); });
+        server.Settle(context);
+        bool called = false;
+        LWS::RequestClipboardMimeData(clipboardWindow, {"image/png"}, [&](auto, auto, auto) { called = true; });
+        REQUIRE(clipboardWindow.Destroy() == LWS::Result::Success);
+        server.Settle(context);
+        std::ignore = context.ProcessMessages();
+        REQUIRE_FALSE(called);
+        return;
+    }
+    SECTION("Clipboard MIME receive supports payloads larger than the former transfer cap")
+    {
+        std::string payload(32 * 1024 * 1024 + 1, 'x');
+        server.Invoke([&] { server.OfferText(std::move(payload), "image/png"); });
+        server.Settle(context);
+        LWS::ClipboardResult outcome = LWS::ClipboardResult::UnknownError;
+        std::vector<std::byte> received;
+        LWS::RequestClipboardMimeData(
+            clipboardWindow, {"image/png"},
+            [&](auto result, std::string, std::vector<std::byte> data)
+            {
+                outcome = result;
+                received = std::move(data);
+                context.RequestQuit();
+            });
+        REQUIRE(context.RunMessageLoop() == LWS::LoopResult::Quit);
+        REQUIRE(outcome == LWS::ClipboardResult::Success);
+        REQUIRE(received.size() == 32 * 1024 * 1024 + 1);
+        REQUIRE(std::ranges::all_of(received, [](std::byte value) { return value == std::byte{'x'}; }));
+        return;
+    }
+    SECTION("Clipboard MIME receive preserves empty payload completion")
+    {
+        server.Invoke([&] { server.OfferText({}, "image/png"); });
+        server.Settle(context);
+        LWS::ClipboardResult outcome = LWS::ClipboardResult::UnknownError;
+        bool called = false;
+        LWS::RequestClipboardMimeData(
+            clipboardWindow, {"image/png"},
+            [&](auto result, std::string mime, std::vector<std::byte> data)
+            {
+                outcome = result;
+                called = mime == "image/png" && data.empty();
+                context.RequestQuit();
+            });
+        REQUIRE(context.RunMessageLoop() == LWS::LoopResult::Quit);
+        REQUIRE(outcome == LWS::ClipboardResult::Success);
+        REQUIRE(called);
+        return;
+    }
+    SECTION("Clipboard MIME receive rejects an unsupported offered type")
+    {
+        server.Invoke([&] { server.OfferText("plain text", "text/plain"); });
+        server.Settle(context);
+        LWS::ClipboardResult outcome = LWS::ClipboardResult::Success;
+        bool called = false;
+        LWS::RequestClipboardMimeData(
+            clipboardWindow, {"image/png"},
+            [&](auto result, std::string mime, std::vector<std::byte> data)
+            {
+                outcome = result;
+                called = mime.empty() && data.empty();
+                context.RequestQuit();
+            });
+        REQUIRE(context.RunMessageLoop() == LWS::LoopResult::Quit);
+        REQUIRE(outcome == LWS::ClipboardResult::UnknownError);
+        REQUIRE(called);
+        return;
+    }
+    SECTION("Clipboard MIME receive denies reads without keyboard focus")
+    {
+        server.Invoke(
+            [&] { wl_keyboard_send_leave(server.seats[0]->keyboards.at(0), 170, server.surfaces.at(surfaceId)->surface); });
+        server.Settle(context);
+        bool called = false;
+        LWS::RequestClipboardMimeData(
+            clipboardWindow, {"image/png"},
+            [&](auto result, std::string mime, std::vector<std::byte> data)
+            {
+                called = result == LWS::ClipboardResult::AccessDenied && mime.empty() && data.empty();
+            });
+        REQUIRE(called);
+        return;
+    }
+    SECTION("Clipboard MIME receive times out if its provider does not send data")
+    {
+        server.Invoke(
+            [&]
+            {
+                server.holdOfferReads = true;
+                server.OfferText("withheld image", "image/png");
+            });
+        server.Settle(context);
+        bool failed = false;
+        LWS::RequestClipboardMimeData(
+            clipboardWindow, {"image/png"},
+            [&](auto result, std::string mime, std::vector<std::byte> data)
+            {
+                failed = result == LWS::ClipboardResult::UnknownError && mime.empty() && data.empty();
+                context.RequestQuit();
+            });
+        REQUIRE(context.RunMessageLoop() == LWS::LoopResult::Quit);
+        REQUIRE(failed);
+        return;
+    }
     SECTION("Blocking clipboard receive wakes for a transfer larger than a pipe")
     {
         const std::string payload(256 * 1024, 'x');

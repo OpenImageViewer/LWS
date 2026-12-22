@@ -79,8 +79,7 @@ namespace LWS::internal
         WindowBackendWayland* fDragWindow = nullptr;
         WindowBackendWayland* fTransferWindow = nullptr;
         bool fPendingOfferHasUriList = false;
-        bool fPendingOfferHasUtf8 = false;
-        bool fPendingOfferHasPlain = false;
+        std::vector<std::string> fPendingOfferMimeTypes;
         bool fDragOfferHasUriList = false;
         uint32_t fDragAction = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
         int fDropDescriptor = -1;

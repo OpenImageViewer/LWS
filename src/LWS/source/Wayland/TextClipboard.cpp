@@ -5,10 +5,13 @@
     #include "internal/PlatformState.hpp"
     #include "internal/PipeReceive.hpp"
     #include <LWS/source/internal/ClipboardDelivery.hpp>
+    #include <algorithm>
     #include <chrono>
     #include <cerrno>
     #include <fcntl.h>
+    #include <limits>
     #include <memory>
+    #include <stdexcept>
     #include <unistd.h>
     #include <unordered_map>
     #include <utility>
@@ -51,7 +54,11 @@ namespace LWS::internal
         {
             FileDescriptor fd;
             std::string text;
+            std::vector<std::byte> bytes;
             ClipboardTextCallback callback;
+            ClipboardMimeDataCallback dataCallback;
+            std::vector<std::string> preferredMimeTypes;
+            std::string selectedMimeType;
             Window* owner{};
             State* state{};
             bool cancelled{};
@@ -64,7 +71,7 @@ namespace LWS::internal
         wl_data_device_manager* manager{};
         wl_data_device* device{};
         std::unique_ptr<wl_data_offer, decltype(&wl_data_offer_destroy)> selection{nullptr, wl_data_offer_destroy};
-        bool utf8{}, plain{};
+        std::vector<std::string> mimeTypes;
         std::unordered_map<wl_data_source*, std::unique_ptr<Source>> sources;
         std::vector<Transfer> sends;
         std::vector<std::unique_ptr<Request>> reads;
@@ -73,6 +80,49 @@ namespace LWS::internal
             auto& request = *static_cast<Request*>(data);
             request.synchronization.reset();
             request.state->beginReceive(request);
+        }
+        void deliver(Request& request, ClipboardResult result)
+        {
+            if (request.dataCallback)
+                ClipboardDelivery{*request.owner}(request.dataCallback, result, std::move(request.selectedMimeType),
+                                                  std::move(request.bytes));
+            else
+                ClipboardDelivery{*request.owner}(request.callback, result, std::move(request.text));
+        }
+        void enqueueRequest(std::unique_ptr<Request> request)
+        {
+            if (!platform.hasKeyboardFocus())
+            {
+                deliver(*request, ClipboardResult::AccessDenied);
+                return;
+            }
+
+            auto connection = request->owner->Listen(
+                [pending = request.get()](const AnyEvent& event)
+                {
+                    if (std::holds_alternative<EventWindowDestroying>(event) ||
+                        std::holds_alternative<EventWindowDestroyed>(event))
+                        pending->cancelled = true;
+                    return EventResponse::Unhandled;
+                });
+            if (!connection)
+            {
+                deliver(*request, ClipboardResult::UnknownError);
+                return;
+            }
+            request->connection = std::move(*connection);
+            // Some compositors send selection after keyboard.enter. Wait for the focus event
+            // batch before choosing an offer, including requests from FocusGained.
+            request->synchronization.reset(wl_display_sync(platform.display()));
+            if (!request->synchronization)
+            {
+                deliver(*request, ClipboardResult::UnknownError);
+                return;
+            }
+            static const wl_callback_listener listener{State::synchronized};
+            wl_callback_add_listener(request->synchronization.get(), &listener, request.get());
+            reads.push_back(std::move(request));
+            wl_display_flush(platform.display());
         }
         void beginReceive(Request& request)
         {
@@ -83,7 +133,15 @@ namespace LWS::internal
                 request.failure = ClipboardResult::AccessDenied;
                 return;
             }
-            if (!selection || (!utf8 && !plain))
+            if (!selection || mimeTypes.empty())
+                return;
+            const auto selected = request.preferredMimeTypes.empty()
+                                      ? mimeTypes.begin()
+                                      : std::find_first_of(request.preferredMimeTypes.begin(),
+                                                           request.preferredMimeTypes.end(), mimeTypes.begin(),
+                                                           mimeTypes.end());
+            if (selected == (request.preferredMimeTypes.empty() ? mimeTypes.end()
+                                                                 : request.preferredMimeTypes.end()))
                 return;
             int descriptors[2];
             if (pipe2(descriptors, O_CLOEXEC) != 0)
@@ -92,7 +150,8 @@ namespace LWS::internal
             if (fcntl(reader.get(), F_SETFL, O_NONBLOCK) != 0)
                 return;
             request.fd = std::move(reader);
-            wl_data_offer_receive(selection.get(), utf8 ? "text/plain;charset=utf-8" : "text/plain", writer.get());
+            request.selectedMimeType = *selected;
+            wl_data_offer_receive(selection.get(), request.selectedMimeType.c_str(), writer.get());
             writer.reset();
             wl_display_flush(platform.display());
         }
@@ -137,14 +196,33 @@ namespace LWS::internal
                     done = true;
                 if (!done && r.fd.get() >= 0)
                 {
-                    constexpr size_t limit = 16 * 1024 * 1024;
-                    const auto count = receivePipe(r.fd.get(), r.text, limit, 64 * 1024);
-                    if (r.text.size() > limit || (count < 0 && errno != EAGAIN))
-                        done = true;
-                    else if (count == 0)
+                    constexpr size_t textLimit = 16 * 1024 * 1024;
+                    ssize_t count{};
+                    try
+                    {
+                        count = r.dataCallback
+                                    ? receivePipe(r.fd.get(), r.bytes, std::numeric_limits<size_t>::max(), 64 * 1024)
+                                    : receivePipe(r.fd.get(), r.text, textLimit, 64 * 1024);
+                    }
+                    catch (const std::bad_alloc&)
                     {
                         done = true;
-                        result = IsValidText(r.text) ? ClipboardResult::Success : ClipboardResult::UnknownError;
+                        result = ClipboardResult::UnknownError;
+                    }
+                    catch (const std::length_error&)
+                    {
+                        done = true;
+                        result = ClipboardResult::UnknownError;
+                    }
+                    const size_t received = r.dataCallback ? r.bytes.size() : r.text.size();
+                    const size_t limit = r.dataCallback ? std::numeric_limits<size_t>::max() : textLimit;
+                    if (!done && (received > limit || (count < 0 && errno != EAGAIN)))
+                        done = true;
+                    else if (!done && count == 0)
+                    {
+                        done = true;
+                        result = r.dataCallback || IsValidText(r.text) ? ClipboardResult::Success
+                                                                        : ClipboardResult::UnknownError;
                     }
                 }
                 if (std::chrono::steady_clock::now() - r.start >= std::chrono::seconds(5))
@@ -155,7 +233,11 @@ namespace LWS::internal
                     completed.back().first->synchronization.reset();
                     completed.back().first->fd.reset();
                     if (result != ClipboardResult::Success)
+                    {
                         completed.back().first->text.clear();
+                        completed.back().first->bytes.clear();
+                        completed.back().first->selectedMimeType.clear();
+                    }
                     it = reads.erase(it);
                 }
                 else
@@ -166,7 +248,7 @@ namespace LWS::internal
                 if (!request->cancelled && platform.context().IsUsable() && request->owner->IsCreated())
                 {
                     request->connection.Disconnect();
-                    ClipboardDelivery{*request->owner}(request->callback, result, std::move(request->text));
+                    deliver(*request, result);
                 }
             }
         }
@@ -183,11 +265,10 @@ namespace LWS::internal
         state_->manager = manager;
         state_->device = device;
     }
-    void WaylandTextClipboard::setSelection(wl_data_offer* offer, bool utf8, bool plain)
+    void WaylandTextClipboard::setSelection(wl_data_offer* offer, std::vector<std::string> mimeTypes)
     {
         state_->selection.reset(offer);
-        state_->utf8 = utf8;
-        state_->plain = plain;
+        state_->mimeTypes = std::move(mimeTypes);
     }
     void WaylandTextClipboard::appendPollDescriptors(std::vector<pollfd>& descriptors, int& timeoutMilliseconds) const
     {
@@ -218,7 +299,7 @@ namespace LWS::internal
         state_->selection.reset();
         state_->sources.clear();
         state_->sends.clear();
-        state_->utf8 = state_->plain = false;
+        state_->mimeTypes.clear();
         // Seat replacement fails outstanding reads on the next dispatch without invoking
         // user callbacks in the middle of protocol teardown. Owner destruction cancels them.
         for (auto& request : state_->reads)
@@ -254,43 +335,25 @@ namespace LWS::internal
     void WaylandTextClipboard::requestText(Window& owner, ClipboardTextCallback callback)
     {
         auto& state = *state_;
-        // Offers survive same-client surface switches, but may not be received while
-        // this client lacks keyboard focus.
-        if (!state.platform.hasKeyboardFocus())
-        {
-            ClipboardDelivery{owner}(callback, ClipboardResult::AccessDenied, {});
-            return;
-        }
         auto request = std::make_unique<State::Request>();
         request->owner = &owner;
         request->state = &state;
         request->callback = std::move(callback);
-        auto connection = owner.Listen(
-            [pending = request.get()](const AnyEvent& event)
-            {
-                if (std::holds_alternative<EventWindowDestroying>(event) ||
-                    std::holds_alternative<EventWindowDestroyed>(event))
-                    pending->cancelled = true;
-                return EventResponse::Unhandled;
-            });
-        if (!connection)
-        {
-            ClipboardDelivery{owner}(request->callback, ClipboardResult::UnknownError, {});
+        request->preferredMimeTypes = {"text/plain;charset=utf-8", "text/plain"};
+        state.enqueueRequest(std::move(request));
+    }
+    void WaylandTextClipboard::requestMimeData(Window& owner, std::vector<std::string> preferredMimeTypes,
+                                                ClipboardMimeDataCallback callback)
+    {
+        auto& state = *state_;
+        if (!callback)
             return;
-        }
-        request->connection = std::move(*connection);
-        // Some compositors send selection after keyboard.enter. Wait for the focus
-        // event batch before choosing an offer, including requests from FocusGained.
-        request->synchronization.reset(wl_display_sync(state.platform.display()));
-        if (!request->synchronization)
-        {
-            ClipboardDelivery{owner}(request->callback, ClipboardResult::UnknownError, {});
-            return;
-        }
-        static const wl_callback_listener listener{State::synchronized};
-        wl_callback_add_listener(request->synchronization.get(), &listener, request.get());
-        state.reads.push_back(std::move(request));
-        wl_display_flush(state.platform.display());
+        auto request = std::make_unique<State::Request>();
+        request->owner = &owner;
+        request->state = &state;
+        request->dataCallback = std::move(callback);
+        request->preferredMimeTypes = std::move(preferredMimeTypes);
+        state.enqueueRequest(std::move(request));
     }
 }  // namespace LWS::internal
 namespace LWS
@@ -317,6 +380,22 @@ namespace LWS
             return;
         }
         internal::ClipboardDelivery{owner}(callback, ClipboardResult::UnknownError, {});
+    }
+    void RequestClipboardMimeData(Window& owner, std::vector<std::string> preferredMimeTypes,
+                                  ClipboardMimeDataCallback callback)
+    {
+        if (!callback)
+            return;
+        auto& context = owner.GetPlatformContext();
+        if (context.IsUsable() && owner.IsCreated())
+        {
+            auto& platform = *static_cast<internal::WaylandPlatformState*>(
+                internal::PlatformContextAccess::GetBackend(context));
+            platform.dataDevice().clipboard().requestMimeData(owner, std::move(preferredMimeTypes),
+                                                               std::move(callback));
+            return;
+        }
+        internal::ClipboardDelivery{owner}(callback, ClipboardResult::UnknownError, {}, {});
     }
 }  // namespace LWS
 #endif

@@ -1,8 +1,10 @@
 #pragma once
 #include <cerrno>
+#include <cstddef>
 #include <pthread.h>
 #include <signal.h>
 #include <string>
+#include <vector>
 #include <time.h>
 #include <utility>
 #include <unistd.h>
@@ -57,9 +59,21 @@ namespace LWS::internal
         return written;
     }
 
+    inline void appendPipeBytes(std::string& text, const char* bytes, size_t count)
+    {
+        text.append(bytes, count);
+    }
+
+    inline void appendPipeBytes(std::vector<std::byte>& bytes, const char* data, size_t count)
+    {
+        const auto* first = reinterpret_cast<const std::byte*>(data);
+        bytes.insert(bytes.end(), first, first + count);
+    }
+
     // Read only the current dispatch budget. Retain the final read result and errno so each caller
     // keeps its existing EOF, hangup, timeout, cancellation, and size-limit policy.
-    inline ssize_t receivePipe(int descriptor, std::string& text, size_t limit, size_t budget)
+    template <typename Buffer>
+    inline ssize_t receivePipe(int descriptor, Buffer& bytes, size_t limit, size_t budget)
     {
         char buffer[4096];
         ssize_t count = 0;
@@ -72,10 +86,10 @@ namespace LWS::internal
             } while (count < 0 && errno == EINTR);
             if (count > 0)
             {
-                text.append(buffer, static_cast<size_t>(count));
+                appendPipeBytes(bytes, buffer, static_cast<size_t>(count));
                 received += static_cast<size_t>(count);
             }
-        } while (count > 0 && received < budget && text.size() <= limit);
+        } while (count > 0 && received < budget && bytes.size() <= limit);
         return count;
     }
 }  // namespace LWS::internal

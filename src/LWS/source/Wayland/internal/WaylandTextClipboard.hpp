@@ -17,9 +17,11 @@ namespace LWS::internal
         explicit WaylandTextClipboard(WaylandPlatformState& platform);
         ~WaylandTextClipboard();
         void setDevice(wl_data_device_manager* manager, wl_data_device* device);
-        void setSelection(wl_data_offer* offer, bool utf8, bool plain);
+        void setSelection(wl_data_offer* offer, std::vector<std::string> mimeTypes);
         ClipboardResult setText(Window& owner, std::string_view text);
         void requestText(Window& owner, ClipboardTextCallback callback);
+        void requestMimeData(Window& owner, std::vector<std::string> preferredMimeTypes,
+                             ClipboardMimeDataCallback callback);
         void process();
         void appendPollDescriptors(std::vector<pollfd>& descriptors, int& timeoutMilliseconds) const;
         void reset();

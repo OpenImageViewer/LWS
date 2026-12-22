@@ -1,6 +1,7 @@
 #pragma once
 #include "WindowBackendAccess.hpp"
 #include <LWS/TextClipboard.hpp>
+#include <utility>
 
 namespace LWS::internal
 {
@@ -25,6 +26,23 @@ namespace LWS::internal
                 PlatformContextAccess::ReportUnhandledException(context, std::current_exception());
             }
         }
+
+#ifdef LWS_PLATFORM_WAYLAND
+        void operator()(ClipboardMimeDataCallback& callback, ClipboardResult result, std::string mimeType,
+                        std::vector<std::byte> data) const noexcept
+        {
+            if (!callback)
+                return;
+            try
+            {
+                callback(result, std::move(mimeType), std::move(data));
+            }
+            catch (...)
+            {
+                PlatformContextAccess::ReportUnhandledException(context, std::current_exception());
+            }
+        }
+#endif
 
       private:
 
