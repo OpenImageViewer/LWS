@@ -5,6 +5,9 @@ option(LWS_BUILD_EXAMPLES "Build LWS example executable" ${PROJECT_IS_TOP_LEVEL}
 option(LWS_BUILD_TESTS "Build LWS tests" ${PROJECT_IS_TOP_LEVEL})
 option(LWS_BUILD_SHARED "Build LWSLib as a shared library" OFF)
 
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 if(NOT COMMAND cmakesupport_resolve_dependency)
   find_package(CMakeSupport 1.1 CONFIG QUIET)
   if(NOT COMMAND cmakesupport_resolve_dependency)

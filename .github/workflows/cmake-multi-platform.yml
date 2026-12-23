@@ -1,0 +1,178 @@
+name: CMake on multiple platforms
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        build_type: [Release]
+        c_compiler: [gcc, clang, cl]
+
+        include:
+          - os: windows-latest
+            c_compiler: cl
+            cpp_compiler: cl
+            exe_suffix: .exe
+            mingw: false
+
+          - os: ubuntu-latest
+            c_compiler: gcc
+            cpp_compiler: g++
+            exe_suffix: ""
+            mingw: false
+
+          - os: ubuntu-latest
+            c_compiler: clang
+            cpp_compiler: clang++
+            exe_suffix: ""
+            mingw: false
+
+        exclude:
+          - os: windows-latest
+            c_compiler: gcc
+          - os: windows-latest
+            c_compiler: clang
+          - os: ubuntu-latest
+            c_compiler: cl
+
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Cache apt packages
+        if: runner.os == 'Linux'
+        uses: actions/cache@v5
+        with:
+          path: /var/cache/apt/archives
+          key: apt-${{ runner.os }}-${{ hashFiles('.github/workflows/cmake-multi-platform.yml') }}
+          restore-keys: |
+            apt-${{ runner.os }}-
+
+      - name: Cache chocolatey packages
+        if: runner.os == 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: C:\ProgramData\chocolatey\cache
+          key: choco-${{ runner.os }}-${{ hashFiles('.github/workflows/cmake-multi-platform.yml') }}
+          restore-keys: |
+            choco-${{ runner.os }}-
+
+      - name: Install MinGW (only if mingw is true)
+        if: matrix.mingw == true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+
+      - name: Install ccache
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ccache
+
+      - name: Install dev packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y libdw-dev libwayland-dev wayland-protocols libegl1-mesa-dev libgles2 libpango1.0-dev libfontconfig1-dev libxkbcommon-dev libdbus-1-dev
+
+      - name: Cache external project dependencies
+        uses: ./.github/actions/cache-deps
+        with:
+          workflow: cmake-multi-platform
+          job: ${{ matrix.job_name }}
+          build-directory: ${{ github.workspace }}/build
+          build-type: ${{ matrix.build_type }}
+          compiler: ${{ matrix.cpp_compiler }}
+          compiler-config: ${{ matrix.c_compiler }};${{ matrix.cpp_compiler }};${{ matrix.mingw && 'MinGW-cross' || 'Native' }};${{ matrix.build_type }}
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-${{ runner.os }}-${{ matrix.build_type }}-${{ matrix.c_compiler }}-${{ matrix.cpp_compiler }}-${{ hashFiles('.github/workflows/cmake-multi-platform.yml') }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ matrix.build_type }}-${{ matrix.c_compiler }}-${{ matrix.cpp_compiler }}-
+
+      - name: Set build directory
+        id: vars
+        run: echo "dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
+
+      - name: Configure CMake
+        run: >
+          cmake -S . -B ${{ github.workspace }}/build
+          -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          ${{ matrix.cpp_compiler != 'cl' && '-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache' || '' }}
+          ${{ matrix.mingw && '-DCMAKE_TOOLCHAIN_FILE=mingw-w64-x86_64.cmake' || '' }}
+
+      - name: Build
+        run: cmake --build ${{ github.workspace }}/build --config ${{ matrix.build_type }}
+
+  musl:
+    name: musl (Alpine)
+    runs-on: ubuntu-latest
+
+    container:
+      image: alpine:latest
+
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - name: Install git (needed by checkout in container)
+        run: apk add --no-cache git
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Cache apk packages
+        uses: actions/cache@v5
+        with:
+          path: /var/cache/apk
+          key: apk-musl-${{ hashFiles('.github/workflows/cmake-multi-platform.yml') }}
+          restore-keys: |
+            apk-musl-
+
+      - name: Install toolchain
+        run: apk add --no-cache build-base cmake ninja ccache pkgconf elfutils-dev wayland-dev wayland-protocols mesa-dev pango-dev fontconfig-dev libxkbcommon-dev dbus-dev
+
+      - name: Cache external project dependencies
+        uses: ./.github/actions/cache-deps
+        with:
+          workflow: cmake-multi-platform
+          job: musl
+          build-directory: build-musl
+          build-type: Release
+          compiler: g++
+          compiler-config: musl;Ninja;gcc;Release
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-musl-${{ hashFiles('.github/workflows/cmake-multi-platform.yml') }}
+          restore-keys: |
+            ccache-musl-
+
+      - name: Configure CMake (musl)
+        run: >
+          cmake -G Ninja -S . -B build-musl
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build (musl)
+        run: cmake --build build-musl -- -j$(nproc)
