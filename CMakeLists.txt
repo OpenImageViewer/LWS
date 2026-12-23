@@ -5,6 +5,9 @@ option(LWS_BUILD_EXAMPLES "Build LWS example executable" ${PROJECT_IS_TOP_LEVEL}
 option(LWS_BUILD_TESTS "Build LWS tests" ${PROJECT_IS_TOP_LEVEL})
 option(LWS_BUILD_SHARED "Build LWSLib as a shared library" OFF)
 
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 if(NOT COMMAND cmakesupport_resolve_dependency)
   find_package(CMakeSupport 1.1 CONFIG QUIET)
   if(NOT COMMAND cmakesupport_resolve_dependency)
@@ -218,8 +221,6 @@ if(LWS_BUILD_TESTS)
     lws_configure_target(LWSTests)
     if(MSVC)
       target_link_options(LWSTests PRIVATE /SUBSYSTEM:CONSOLE)
-      target_compile_options(Catch2 PRIVATE /std:c++23)
-      target_compile_options(LWSTests PRIVATE /std:c++23)
     endif()
 
     if(LWS_PLATFORM_WAYLAND)
