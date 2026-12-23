@@ -40,7 +40,7 @@ namespace LWS
         bool isConfigured() const override;
         void setDisplayState(WindowShowState state) override;
         void maximize() override;
-        WindowShowState getDisplayState() const override;
+        WindowShowState getReportedDisplayState() const override;
         void setTitle(const LWS::string_type& title) override;
         LWS::string_type getTitle() const override;
         Result setWindowIcon(std::shared_ptr<const Bitmap> icon, bool reuseResource = false) override;

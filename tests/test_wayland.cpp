@@ -332,7 +332,7 @@ TEST_CASE("Wayland windowed maximization leaves fullscreen and retains normal si
                     .height = static_cast<uint32_t>(area.pixels->y),
                     .rowPitch = static_cast<uint32_t>(area.pixels->x) * 4U,
                 });
-                confirmed = window.GetWindowMode() == expectedMode && window.GetShowState() == expectedState;
+                confirmed = window.GetWindowMode() == expectedMode && window.GetReportedShowState() == expectedState;
             }
             return LWS::EventResponse::Unhandled;
         });

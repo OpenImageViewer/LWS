@@ -157,7 +157,7 @@ namespace LWSUI
                 canvas.Line(left, top, left + unit, top + unit, 1, color);
                 canvas.Line(left + unit, top, left, top + unit, 1, color);
             }
-            else if (Host()->Window().GetShowState() == LWS::WindowShowState::Maximized)
+            else if (Host()->Window().GetReportedShowState() == LWS::WindowShowState::Maximized)
             {
                 box(left + unit * .25f, top, unit * .75f);
                 box(left, top + unit * .25f, unit * .75f);
@@ -200,7 +200,7 @@ namespace LWSUI
                     }
                     auto& window = bar->Host()->Window();
                     const auto target = action == MenuWindowAction::Minimize ? LWS::WindowShowState::Minimized
-                                        : window.GetShowState() == LWS::WindowShowState::Maximized
+                                        : window.GetReportedShowState() == LWS::WindowShowState::Maximized
                                             ? LWS::WindowShowState::Restored
                                             : LWS::WindowShowState::Maximized;
                     const auto result = window.RequestShowState(target);

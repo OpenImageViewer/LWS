@@ -124,7 +124,7 @@ namespace LWS
             return LWS::Result::InvalidState;
         if (&window == &owner || &window.GetPlatformContext() != &owner.GetPlatformContext())
             return LWS::Result::InvalidArgument;
-        if (window.IsPopup() || window.IsChild() || owner.GetShowState() == LWS::WindowShowState::Minimized)
+        if (window.IsPopup() || window.IsChild() || owner.GetReportedShowState() == LWS::WindowShowState::Minimized)
             return LWS::Result::NotSupported;
         auto& platform = owner.GetPlatformContext();
         const auto supported = platform.Supports(LWS::PlatformFeature::AbsoluteWindowPosition);

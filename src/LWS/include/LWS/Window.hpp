@@ -162,7 +162,11 @@ namespace LWS
         /// Child maximization and Wayland minimization return NotSupported. On Wayland, Success means
         /// the request was issued; the compositor controls the resulting state, output, and timing.
         [[nodiscard]] Result RequestShowState(WindowShowState state);
-        [[nodiscard]] WindowShowState GetShowState() const;
+        /// Returns the last show state requested by Create() or RequestShowState().
+        [[nodiscard]] WindowShowState GetRequestedShowState() const;
+        /// Returns the backend's current show state. During EventWindowDestroying, returns the last reported state.
+        /// Returns Restored before creation and after destruction.
+        [[nodiscard]] WindowShowState GetReportedShowState() const;
         [[nodiscard]] bool IsConfigured() const;
 
         [[nodiscard]] Result RequestActivation();

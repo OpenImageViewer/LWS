@@ -350,7 +350,7 @@ namespace
             for (size_t index = 0; index < surfaces_.size(); ++index)
             {
                 auto& surface = surfaces_[index];
-                if (surface.window->GetShowState() != LWS::WindowShowState::Restored)
+                if (surface.window->GetReportedShowState() != LWS::WindowShowState::Restored)
                     Check(surface.window->RequestShowState(LWS::WindowShowState::Restored),
                           "Cannot restore demo window");
                 Check(surface.window->SetSnappingRole(DefaultRole(index)), "Cannot reset role");
@@ -473,7 +473,7 @@ namespace
                             surface.windows->Value() && surface.screen->Value() && !surface.onTop->Value() &&
                             surface.resizable->Value() == (index < 2),
                         "Reset did not restore all properties");
-                Require(surface.window->GetShowState() == LWS::WindowShowState::Restored,
+                Require(surface.window->GetReportedShowState() == LWS::WindowShowState::Restored,
                         "Reset did not restore window show state");
             }
             // Leave a live attachment so shutdown exercises notification and subscription cleanup.

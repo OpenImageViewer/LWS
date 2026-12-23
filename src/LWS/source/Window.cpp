@@ -712,6 +712,7 @@ namespace LWS
             SetOwnerModalBlocked(true);
         if (!IsCreated())
             return Result::InvalidState;
+        impl_->config.showState = state;
         if (state == WindowShowState::Maximized)
         {
             // Request the complete target even when an earlier Wayland configure is still in flight.
@@ -721,13 +722,18 @@ namespace LWS
         {
             impl_->backend->setDisplayState(state);
         }
-        impl_->config.showState = state;
         return Result::Success;
     }
 
-    WindowShowState Window::GetShowState() const
+    WindowShowState Window::GetRequestedShowState() const
     {
-        return IsCreated() ? impl_->backend->getDisplayState() : impl_->config.showState;
+        return impl_->config.showState;
+    }
+
+    WindowShowState Window::GetReportedShowState() const
+    {
+        const bool available = IsCreated() || (impl_->state == Impl::State::Destroying && !impl_->nativeTeardown);
+        return available ? impl_->backend->getReportedDisplayState() : WindowShowState::Restored;
     }
 
     bool Window::IsConfigured() const
@@ -1102,8 +1108,6 @@ namespace LWS
             impl_->config.clientSize = sizeEvent->size.logical;
             impl_->configured = true;
         }
-        if (const auto* stateEvent = std::get_if<EventShowStateChanged>(&event); stateEvent != nullptr)
-            impl_->config.showState = stateEvent->state;
 
         if (std::holds_alternative<EventWindowDestroyed>(event))
         {

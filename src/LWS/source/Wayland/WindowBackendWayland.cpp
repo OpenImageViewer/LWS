@@ -928,7 +928,7 @@ namespace LWS
         setDisplayState(WindowShowState::Maximized);
     }
 
-    WindowShowState WindowBackendWayland::getDisplayState() const
+    WindowShowState WindowBackendWayland::getReportedDisplayState() const
     {
         return fDisplayState;
     }

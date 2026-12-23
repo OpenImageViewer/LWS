@@ -778,7 +778,7 @@ namespace LWS
         }
     }
 
-    WindowShowState WindowBackendWin32::getDisplayState() const
+    WindowShowState WindowBackendWin32::getReportedDisplayState() const
     {
         return fDisplayState;
     }

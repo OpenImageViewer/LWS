@@ -404,7 +404,7 @@ namespace LWSUI
             contextMenu_->Render(canvas_);
         RenderTooltip(canvas_);
         if (clientFrameBorderVisible_ && !window_.GetParent() && window_.GetWindowMode() == LWS::WindowMode::Windowed &&
-            window_.GetShowState() == LWS::WindowShowState::Restored)
+            window_.GetReportedShowState() == LWS::WindowShowState::Restored)
         {
             internal::DrawClientFrameBorder(canvas_, float(size.width), float(size.height), theme_.borderWidth,
                                             theme_.line);

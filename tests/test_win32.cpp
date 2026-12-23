@@ -29,6 +29,7 @@
     #include <cstdlib>
     #include <filesystem>
     #include <fstream>
+    #include <optional>
     #include <thread>
     #include <type_traits>
     #include <vector>
@@ -420,7 +421,7 @@ TEST_CASE("Placement preserves show-state requests made by resize listeners", "[
                                      .clientSize = LWS::LogicalSize{500, 350}}) == LWS::Result::Success);
     REQUIRE(requested);
     REQUIRE(result == LWS::Result::Success);
-    REQUIRE(window.GetShowState() == LWS::WindowShowState::Maximized);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Maximized);
     REQUIRE(IsZoomed(Hwnd(window)));
 }
 
@@ -437,7 +438,7 @@ TEST_CASE("Placement retains ordinary restored and maximized show states", "[win
     REQUIRE(window.RequestShowState(state) == LWS::Result::Success);
     REQUIRE(window.RequestPlacement({.position = LWS::Point{120, 140}, .clientSize = LWS::LogicalSize{500, 350}}) ==
             LWS::Result::Success);
-    REQUIRE(window.GetShowState() == state);
+    REQUIRE(window.GetReportedShowState() == state);
     REQUIRE((IsZoomed(Hwnd(window)) != FALSE) == (state == LWS::WindowShowState::Maximized));
 }
 
@@ -499,7 +500,7 @@ TEST_CASE("Show-state listeners observe the last published client metrics", "[wi
     REQUIRE(window.GetClientAreaMetrics() != previous);
 }
 
-TEST_CASE("Nested show-state changes retain final native metrics", "[window][metrics][win32]")
+TEST_CASE("Nested show-state requests preserve requested state and final native metrics", "[window][metrics][win32]")
 {
     enum class Action
     {
@@ -546,6 +547,10 @@ TEST_CASE("Nested show-state changes retain final native metrics", "[window][met
     REQUIRE(window.RequestShowState(LWS::WindowShowState::Maximized) == LWS::Result::Success);
     REQUIRE(changed);
     REQUIRE(nested == LWS::Result::Success);
+    const auto requestedState = action == Action::Restore    ? LWS::WindowShowState::Restored
+                                : action == Action::Minimize ? LWS::WindowShowState::Minimized
+                                                             : LWS::WindowShowState::Maximized;
+    REQUIRE(window.GetRequestedShowState() == requestedState);
     const auto metrics = window.GetClientAreaMetrics();
     if (action == Action::Destroy)
     {
@@ -554,7 +559,7 @@ TEST_CASE("Nested show-state changes retain final native metrics", "[window][met
     }
     else if (action == Action::Minimize)
     {
-        REQUIRE(window.GetShowState() == LWS::WindowShowState::Minimized);
+        REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Minimized);
         REQUIRE(metrics.logical == LWS::LogicalSize{0, 0});
         REQUIRE(metrics.pixels == LWS::PixelSize{0, 0});
     }
@@ -570,6 +575,28 @@ TEST_CASE("Nested show-state changes retain final native metrics", "[window][met
                                                     MulDiv(client.bottom - client.top, 96, dpi)});
         REQUIRE(window.GetPlacement().clientSize == metrics.logical);
     }
+}
+
+TEST_CASE("Reported show state remains available during orderly destruction", "[window][lifecycle][win32]")
+{
+    Context context;
+    LWS::Window window(context.value);
+    REQUIRE(window.Create({.visible = true}) == LWS::Result::Success);
+    REQUIRE(window.RequestShowState(LWS::WindowShowState::Minimized) == LWS::Result::Success);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Minimized);
+
+    std::optional<LWS::WindowShowState> reportedDuringCleanup;
+    auto listener = window.Listen(
+        [&](const LWS::AnyEvent& event)
+        {
+            if (std::holds_alternative<LWS::EventWindowDestroying>(event))
+                reportedDuringCleanup = window.GetReportedShowState();
+            return LWS::EventResponse::Unhandled;
+        });
+    REQUIRE(listener.has_value());
+    REQUIRE(window.Destroy() == LWS::Result::Success);
+    REQUIRE(reportedDuringCleanup == LWS::WindowShowState::Minimized);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Restored);
 }
 
 TEST_CASE("Workspace offsets preserve top and left reservations and tool windows", "[window][geometry][win32]")
@@ -689,7 +716,7 @@ TEST_CASE("Maximized show state always requests windowed maximization", "[window
     const HMONITOR monitor = MonitorFromWindow(Hwnd(window), MONITOR_DEFAULTTONEAREST);
     REQUIRE(window.RequestShowState(LWS::WindowShowState::Maximized) == LWS::Result::Success);
     REQUIRE(window.GetWindowMode() == LWS::WindowMode::Windowed);
-    REQUIRE(window.GetShowState() == LWS::WindowShowState::Maximized);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Maximized);
     REQUIRE(IsZoomed(Hwnd(window)));
     REQUIRE(MonitorFromWindow(Hwnd(window), MONITOR_DEFAULTTONEAREST) == monitor);
     REQUIRE(window.RequestShowState(LWS::WindowShowState::Maximized) == LWS::Result::Success);
@@ -772,13 +799,13 @@ TEST_CASE("Fullscreen restoration preserves placement after moving between DPI s
             {
                 REQUIRE(window.RequestShowState(LWS::WindowShowState::Maximized) == LWS::Result::Success);
                 REQUIRE(window.GetWindowMode() == LWS::WindowMode::Windowed);
-                REQUIRE(window.GetShowState() == LWS::WindowShowState::Maximized);
+                REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Maximized);
                 REQUIRE_FALSE(visitedOtherMonitor);
             }
             else
             {
                 REQUIRE(window.SetWindowMode(LWS::WindowMode::Windowed) == LWS::Result::Success);
-                REQUIRE(window.GetShowState() ==
+                REQUIRE(window.GetReportedShowState() ==
                         (maximized ? LWS::WindowShowState::Maximized : LWS::WindowShowState::Restored));
             }
             REQUIRE(window.RequestShowState(LWS::WindowShowState::Restored) == LWS::Result::Success);

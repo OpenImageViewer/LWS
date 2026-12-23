@@ -735,9 +735,11 @@ TEST_CASE("Invalid window requests preserve state", "[lifecycle][capability]")
     REQUIRE(window.Create() == LWS::Result::Success);
     REQUIRE(window.SetWindowMode(static_cast<LWS::WindowMode>(99)) == LWS::Result::InvalidArgument);
     REQUIRE(window.GetWindowMode() == LWS::WindowMode::Windowed);
-    const auto state = window.GetShowState();
+    REQUIRE(window.GetRequestedShowState() == LWS::WindowShowState::Restored);
+    const auto state = window.GetReportedShowState();
     REQUIRE(window.RequestShowState(static_cast<LWS::WindowShowState>(99)) == LWS::Result::InvalidArgument);
-    REQUIRE(window.GetShowState() == state);
+    REQUIRE(window.GetRequestedShowState() == LWS::WindowShowState::Restored);
+    REQUIRE(window.GetReportedShowState() == state);
     #ifdef LWS_HAS_WAYLAND_BACKEND
     REQUIRE(window.SetAlwaysOnTop(true) == LWS::Result::NotSupported);
     REQUIRE_FALSE(window.IsAlwaysOnTop());

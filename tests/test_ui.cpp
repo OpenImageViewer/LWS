@@ -362,10 +362,10 @@ TEST_CASE("Captionless menu bars use native Windows state and move APIs", "[ui][
         env.host().Update();
     };
     click(Action::Maximize);
-    REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Maximized);
+    REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Maximized);
     REQUIRE(IsZoomed(hwnd));
     click(Action::Maximize);
-    REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Restored);
+    REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Restored);
     REQUIRE_FALSE(IsZoomed(hwnd));
     click(Action::Minimize);
     REQUIRE(IsIconic(hwnd));
@@ -410,12 +410,12 @@ TEST_CASE("Menu caption double-click is an explicit independent maximize toggle"
         const auto scale = *env.window().GetClientAreaMetrics().Scale();
         SendMessageW(Hwnd(env.window()), WM_LBUTTONDBLCLK, MK_LBUTTON,
                      MAKELPARAM(int(100 * scale.x), int(10 * scale.y)));
-        REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Restored);
+        REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Restored);
         REQUIRE(env.context.ProcessMessages() == LWS::LoopResult::Continue);
-        REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Maximized);
+        REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Maximized);
         REQUIRE(env.host().Route({.kind = LWSUI::InputKind::Down, .x = 100, .y = 10, .clickCount = 2}));
         REQUIRE(env.context.ProcessMessages() == LWS::LoopResult::Continue);
-        REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Restored);
+        REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Restored);
     }
     SECTION("custom caption native path after a move request")
     {
@@ -447,7 +447,7 @@ TEST_CASE("Menu caption double-click is an explicit independent maximize toggle"
         REQUIRE(ClientToScreen(Hwnd(env.window()), &point));
         SendMessageW(Hwnd(env.window()), WM_NCLBUTTONDBLCLK, HTCAPTION, MAKELPARAM(point.x, point.y));
         REQUIRE(env.context.ProcessMessages() == LWS::LoopResult::Continue);
-        REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Maximized);
+        REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Maximized);
         REQUIRE(RemoveWindowSubclass(Hwnd(env.window()), observeMove, 19));
     }
     SECTION("caption presence does not enable or disable the option")
@@ -457,14 +457,14 @@ TEST_CASE("Menu caption double-click is an explicit independent maximize toggle"
         env.host().Update();
         REQUIRE(env.host().Route({.kind = LWSUI::InputKind::Down, .x = 100, .y = 10, .clickCount = 2}));
         REQUIRE(env.context.ProcessMessages() == LWS::LoopResult::Continue);
-        REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Maximized);
+        REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Maximized);
     }
     SECTION("disable cancels a queued double-click")
     {
         REQUIRE(env.host().Route({.kind = LWSUI::InputKind::Down, .x = 100, .y = 10, .clickCount = 2}));
         bar->SetWindowControls({});
         REQUIRE(env.context.ProcessMessages() == LWS::LoopResult::Continue);
-        REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Restored);
+        REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Restored);
     }
     SECTION("interactive and disabled content never acts as a caption")
     {
@@ -476,7 +476,7 @@ TEST_CASE("Menu caption double-click is an explicit independent maximize toggle"
             env.host().Route({.kind = LWSUI::InputKind::Down, .x = 100, .y = 10, .clickCount = 2});
             env.host().Route({.kind = LWSUI::InputKind::Up, .x = 100, .y = 10});
             REQUIRE(env.context.ProcessMessages() == LWS::LoopResult::Continue);
-            REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Restored);
+            REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Restored);
         }
     }
     SECTION("default remains disabled")
@@ -485,7 +485,7 @@ TEST_CASE("Menu caption double-click is an explicit independent maximize toggle"
         REQUIRE_FALSE(bar->WindowControls().doubleClickMaximize);
         env.host().Route({.kind = LWSUI::InputKind::Down, .x = 100, .y = 10, .clickCount = 2});
         REQUIRE(env.context.ProcessMessages() == LWS::LoopResult::Continue);
-        REQUIRE(env.window().GetShowState() == LWS::WindowShowState::Restored);
+        REQUIRE(env.window().GetReportedShowState() == LWS::WindowShowState::Restored);
     }
 }
 

@@ -336,7 +336,9 @@ caption buttons; `GetWindowStyles()` does not claim every requested decoration w
 | Property/operation | Pre-create | Created | Orderly cleanup notification | Destroyed or backend failed |
 | --- | --- | --- | --- | --- |
 | Context/backend identity | Available | Available | Available | Available until C++ destruction |
-| Title, optional position, logical size, placement, min/max, styles, show state, visibility, transparency, always-on-top, erase flag | Stored defaults | Current backend values | Last stored request/observed value | Last stored request/observed value |
+| Title, optional position, logical size, placement, min/max, styles, visibility, transparency, always-on-top, erase flag | Stored defaults | Current backend values | Last stored request/observed value | Last stored request/observed value |
+| Requested show state | Restored until successful creation | Last successful Create() or RequestShowState() request | Last request | Last request |
+| Reported show state | Restored | Current backend observation | Last reported state during EventWindowDestroying | Restored |
 | Window mode | Backend's retained logical mode | Current mode | Retained mode | Retained mode |
 | Client-area metrics | Logical defaults; pixels absent | Logical size always available; paired pixels after configuration | Last configured pair before native teardown | Stored logical size; pixels absent |
 | Parent | None until successful creation | Bound parent | Relationship remains during notification | Cleared after final destroyed dispatch; retained until cleanup on failure |

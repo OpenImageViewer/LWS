@@ -2893,10 +2893,10 @@ TEST_CASE("Wayland startup maximization restores the saved client size", "[wayla
     };
 
     configure(1920, 1080, true, 1);
-    REQUIRE(window.GetShowState() == LWS::WindowShowState::Maximized);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Maximized);
     REQUIRE(window.GetClientAreaMetrics().logical == LWS::LogicalSize{1920, 1080});
     configure(0, 0, false, 2);
-    CHECK(window.GetShowState() == LWS::WindowShowState::Restored);
+    CHECK(window.GetReportedShowState() == LWS::WindowShowState::Restored);
     CHECK(window.GetClientAreaMetrics().logical == config.clientSize);
 }
 
@@ -4810,17 +4810,17 @@ TEST_CASE("Menu bar dragging sends the Wayland move request with the pointer ser
     clickMaximize();
     // A compositor may decline the request. Its next configure must win over the request.
     configure(false, 410);
-    REQUIRE(window.GetShowState() == LWS::WindowShowState::Restored);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Restored);
     clickMaximize();
     configure(true, 411);
-    REQUIRE(window.GetShowState() == LWS::WindowShowState::Maximized);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Maximized);
     unsigned before{}, after{};
     server.Invoke([&] { before = server.surfaces.at(id)->restoreRequests; });
     clickMaximize();
     server.Invoke([&] { after = server.surfaces.at(id)->restoreRequests; });
     REQUIRE(after == before + 1);
     configure(false, 412);
-    REQUIRE(window.GetShowState() == LWS::WindowShowState::Restored);
+    REQUIRE(window.GetReportedShowState() == LWS::WindowShowState::Restored);
     REQUIRE(errors == 0);
 }
     #endif
