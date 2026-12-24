@@ -2452,10 +2452,11 @@ namespace LWS
             {
                 POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                 ScreenToClient(hWnd, &point);
-                dispatchEvent(EventMouseWheel{
-                    GET_WHEEL_DELTA_WPARAM(wParam),
-                    logicalFromPhysical(Point{point.x, point.y}, fDpi),
-                });
+                if (dispatchEvent(EventMouseWheel{
+                        GET_WHEEL_DELTA_WPARAM(wParam),
+                        logicalFromPhysical(Point{point.x, point.y}, fDpi),
+                    }) == EventResponse::Handled)
+                    use_default = false;
                 break;
             }
 

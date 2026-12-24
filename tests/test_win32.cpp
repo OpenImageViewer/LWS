@@ -924,6 +924,37 @@ TEST_CASE("Parent configuration creates a child relationship", "[window][parent]
     REQUIRE_FALSE(child.IsCreated());
 }
 
+TEST_CASE("Handled child wheel events do not bubble to the parent", "[window][input][mouse][win32]")
+{
+    Context context;
+    LWS::Window parent(context.value);
+    LWS::Window child(context.value);
+    REQUIRE(parent.Create({.clientSize = {400, 300}}) == LWS::Result::Success);
+    REQUIRE(child.Create({.parent = &parent, .clientSize = {200, 150}}) == LWS::Result::Success);
+
+    unsigned parentWheelEvents{};
+    unsigned childWheelEvents{};
+    auto parentConnection = parent.Listen(
+        [&](const LWS::AnyEvent& event)
+        {
+            parentWheelEvents += std::holds_alternative<LWS::EventMouseWheel>(event);
+            return LWS::EventResponse::Handled;
+        });
+    auto childConnection = child.Listen(
+        [&](const LWS::AnyEvent& event)
+        {
+            childWheelEvents += std::holds_alternative<LWS::EventMouseWheel>(event);
+            return LWS::EventResponse::Handled;
+        });
+    REQUIRE(parentConnection.has_value());
+    REQUIRE(childConnection.has_value());
+
+    SendMessageW(Hwnd(child), WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(0, 0));
+
+    CHECK(childWheelEvents == 1);
+    CHECK(parentWheelEvents == 0);
+}
+
 TEST_CASE("Portable event connections own listener registration", "[window][event][win32]")
 {
     Context context;

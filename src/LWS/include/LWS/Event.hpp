@@ -131,6 +131,8 @@ namespace LWS
         EventResizeEnded, EventDragDropFile, EventWindowDestroying,
         EventTextInput, EventMouseLeave, EventMouseCaptureLost, EventPopupDismissed, EventSnappingStateChanged>;
 
+    /// Stops dispatch to later listeners. A backend may also suppress native default handling
+    /// for an event that is handled.
     enum class EventResponse
     {
         Unhandled,
