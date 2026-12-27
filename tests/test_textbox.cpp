@@ -77,7 +77,7 @@ namespace
     }
 }  // namespace
 
-TEST_CASE("Single-line TextBox autocomplete keeps its prefix and accepts temporary completion",
+TEST_CASE("Single-line TextBox autocomplete accepts inline completion with arrow keys",
           "[ui][text][autocomplete]")
 {
     TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
@@ -86,7 +86,7 @@ TEST_CASE("Single-line TextBox autocomplete keeps its prefix and accepts tempora
         if (prefix == "hel")
             return std::vector<TextBoxSuggestion>{{"hello", "Last used today"}, {"help", "Last used yesterday"}};
         return std::vector<TextBoxSuggestion>{};
-    });
+    }, 2);
     env.Type("hel");
     CHECK(env.text->Text() == "hel");
     REQUIRE(env.host->HasPopup());
@@ -102,6 +102,37 @@ TEST_CASE("Single-line TextBox autocomplete keeps its prefix and accepts tempora
     REQUIRE(env.Key(K::Right));
     CHECK(env.text->Text() == "hello");
     CHECK_FALSE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Delete));
+    CHECK(env.text->Text() == "hell");
+
+    env.text->SetText("hel");
+    env.host->Focus(env.text);
+    env.text->RefreshAutocomplete();
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Left));
+    CHECK(env.text->Text() == "hello");
+    CHECK_FALSE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Delete));
+    CHECK(env.text->Text() == "helo");
+
+    env.text->SetText("hel");
+    env.host->Focus(env.text);
+    env.text->RefreshAutocomplete();
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Right, false, true));
+    CHECK(env.text->Text() == "hello");
+    CHECK_FALSE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Delete));
+    CHECK(env.text->Text() == "hell");
+
+    env.text->SetText("hel");
+    env.host->Focus(env.text);
+    env.text->RefreshAutocomplete();
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Left, false, true));
+    CHECK(env.text->Text() == "hello");
+    REQUIRE(env.Key(K::Delete));
+    CHECK(env.text->Text() == "he");
 }
 
 TEST_CASE("Single-line TextBox autocomplete follows platform case-insensitive rules",
@@ -112,22 +143,192 @@ TEST_CASE("Single-line TextBox autocomplete follows platform case-insensitive ru
     {
         if (prefix == "a") return std::vector<TextBoxSuggestion>{{"ABC", {}}};
         return std::vector<TextBoxSuggestion>{{"\xc3\x84" "bc", {}}};
-    });
+    }, 1);
     env.Type("a");
     REQUIRE(env.host->HasPopup());
-    REQUIRE(env.Key(K::Right));
+    REQUIRE(env.Key(K::Enter));
     CHECK(env.text->Text() == "ABC");
 
     env.text->SetText("\xc3\xa4");
     env.host->Focus(env.text);
     env.text->RefreshAutocomplete();
     REQUIRE(env.host->HasPopup());
-    REQUIRE(env.Key(K::Right));
+    REQUIRE(env.Key(K::Enter));
 #ifdef _WIN32
     CHECK(env.text->Text() == "\xc3\x84" "bc");
 #else
     CHECK(env.text->Text() == "\xc3\xa4");
 #endif
+}
+
+TEST_CASE("Modifier-only keys leave active autocomplete unchanged", "[ui][text][autocomplete]")
+{
+    TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
+    env.text->SetAutocompleteProvider([](std::string_view prefix)
+    {
+        return prefix == "hel" ? std::vector<TextBoxSuggestion>{{"hello", {}}}
+                                : std::vector<TextBoxSuggestion>{};
+    }, 1);
+    env.Type("hel");
+    REQUIRE(env.host->HasPopup());
+
+    REQUIRE(env.Key(K::Shift));
+    CHECK(env.text->Text() == "hel");
+    CHECK(env.host->HasPopup());
+    REQUIRE(env.Key(K::LControl));
+    CHECK(env.text->Text() == "hel");
+    CHECK(env.host->HasPopup());
+    REQUIRE(env.Key(K::RAlt));
+    CHECK(env.text->Text() == "hel");
+    CHECK(env.host->HasPopup());
+}
+
+TEST_CASE("Delete edits only textbox text while autocomplete suggestions remain available",
+          "[ui][text][autocomplete]")
+{
+    TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
+    env.text->SetAutocompleteProvider([](std::string_view prefix)
+    {
+        if (!prefix.empty() && prefix.front() == 'a')
+            return std::vector<TextBoxSuggestion>{{"apple", {}}};
+        if (!prefix.empty() && prefix.front() == 'z')
+            return std::vector<TextBoxSuggestion>{{"zebra", {}}};
+        return std::vector<TextBoxSuggestion>{};
+    }, 1);
+    env.Type("app");
+    REQUIRE(env.text->Text() == "app");
+    REQUIRE(env.host->HasPopup());
+
+    REQUIRE(env.Key(K::Delete));
+    CHECK(env.text->Text() == "app");
+    CHECK(env.host->HasPopup());
+    env.Type("l");
+    CHECK(env.text->Text() == "appl");
+    CHECK(env.host->HasPopup());
+
+    REQUIRE(env.Key(K::A, true));
+    env.Type("z");
+    CHECK(env.text->Text() == "z");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Enter));
+    CHECK(env.text->Text() == "zebra");
+}
+
+TEST_CASE("Backspace accumulates autocomplete demotion and End accepts the promoted suggestion",
+          "[ui][text][autocomplete]")
+{
+    TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
+    env.text->SetAutocompleteProvider([](std::string_view prefix)
+    {
+        if (prefix == "doc") return std::vector<TextBoxSuggestion>{{"documents", {}}, {"Documents", {}}};
+        if (prefix == "do" || prefix == "d")
+            return std::vector<TextBoxSuggestion>{{"documents", {}}, {"Documents", {}}, {"downloads", {}}};
+        return std::vector<TextBoxSuggestion>{};
+    }, 1);
+
+    env.Type("doc");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Backspace));
+    CHECK(env.text->Text() == "do");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::End));
+    CHECK(env.text->Text() == "downloads");
+    CHECK_FALSE(env.host->HasPopup());
+
+    env.text->SetText("doc");
+    env.host->Focus(env.text);
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Backspace));
+    CHECK(env.text->Text() == "do");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Backspace));
+    CHECK(env.text->Text() == "d");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::End));
+    CHECK(env.text->Text() == "downloads");
+    CHECK_FALSE(env.host->HasPopup());
+
+    env.text->SetText("x");
+    env.text->SetText("doc");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::End));
+    CHECK(env.text->Text() == "documents");
+}
+
+TEST_CASE("Backspace edits text normally with suggestions and manual selections",
+          "[ui][text][autocomplete]")
+{
+    TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
+    env.text->SetAutocompleteProvider([](std::string_view prefix)
+    {
+        return prefix.empty() ? std::vector<TextBoxSuggestion>{}
+                              : std::vector<TextBoxSuggestion>{{"hello", {}}};
+    }, 1);
+    env.Type("hel");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Backspace));
+    CHECK(env.text->Text() == "he");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::Backspace));
+    CHECK(env.text->Text() == "h");
+    REQUIRE(env.host->HasPopup());
+
+    env.text->SetAutocompleteProvider([](std::string_view prefix)
+    {
+        if (!prefix.empty() && prefix.front() == 'w')
+            return std::vector<TextBoxSuggestion>{{"world", {}}};
+        return prefix.empty() ? std::vector<TextBoxSuggestion>{}
+                              : std::vector<TextBoxSuggestion>{{"hello", {}}};
+    }, 1);
+    env.text->SetText("wor");
+    env.host->Focus(env.text);
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::A, true));
+    REQUIRE(env.Key(K::Backspace));
+    CHECK(env.text->Text().empty());
+    env.Type("wor");
+    REQUIRE(env.host->HasPopup());
+    REQUIRE(env.Key(K::A, true));
+    REQUIRE(env.Key(K::Delete));
+    CHECK(env.text->Text().empty());
+    env.Type("wor");
+    REQUIRE(env.host->HasPopup());
+
+    env.text->SetText("world");
+    env.host->Focus(env.text);
+    REQUIRE(env.Key(K::Home));
+    REQUIRE(env.Key(K::Delete, false, true));
+    CHECK(env.text->Text() == "orld");
+}
+
+TEST_CASE("Single-line TextBox autocomplete waits for its minimum Unicode character count",
+          "[ui][text][autocomplete]")
+{
+    TextEnvironment env("", {260, 30}, TextBoxMode::SingleLine);
+    int calls = 0;
+    auto provider = [&calls](std::string_view prefix)
+    {
+        ++calls;
+        return std::vector<TextBoxSuggestion>{{std::string(prefix) + "x", {}}};
+    };
+    env.text->SetAutocompleteProvider(provider);
+    env.Type("\xc3\xa9");
+    CHECK(calls == 0);
+    CHECK_FALSE(env.host->HasPopup());
+
+    env.Type("x");
+    CHECK(calls == 1);
+    REQUIRE(env.host->HasPopup());
+
+    env.text->SetText("\xc3\xa9");
+    env.host->Focus(env.text);
+    env.text->SetAutocompleteProvider(provider, 1);
+    CHECK(calls == 2);
+    REQUIRE(env.host->HasPopup());
+
+    env.text->SetAutocompleteProvider(provider, 2);
+    CHECK(calls == 2);
+    CHECK_FALSE(env.host->HasPopup());
 }
 
 TEST_CASE("Wrapped text geometry preserves UTF-8 lines and caret affinity", "[ui][text][layout]")

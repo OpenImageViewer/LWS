@@ -218,8 +218,10 @@ namespace LWSUI
         void SetText(std::string value);
         bool EditText(std::string value);
         // The provider returns suggestions in display priority order; an empty provider disables autocomplete.
+        // minimumCharacters counts Unicode code points and defaults to two. Backspace temporarily lowers active
+        // suggestions while the input remains their prefix; Left/Right accept inline completion.
         void SetAutocompleteProvider(
-            std::function<std::vector<TextBoxSuggestion>(std::string_view)> provider);
+            std::function<std::vector<TextBoxSuggestion>(std::string_view)> provider, size_t minimumCharacters = 2);
         void RefreshAutocomplete();
         // Enables a trailing clear button for single-line fields; throws for multiline fields.
         void SetClearButtonEnabled(bool enabled);
@@ -348,6 +350,9 @@ namespace LWSUI
         InputFilter filter_;
         std::function<bool()> doubleClickAction_;
         std::function<std::vector<TextBoxSuggestion>(std::string_view)> autocompleteProvider_;
+        size_t autocompleteMinimumCharacters_ = 2;
+        std::vector<std::string> autocompleteDemotedSuggestions_;
+        std::vector<std::string> autocompletePriorityOrder_;
         std::vector<TextBoxSuggestion> autocompleteSuggestions_;
         TextBoxAutocompletePopup* autocompletePopup_{};
         std::string autocompleteCompletion_;

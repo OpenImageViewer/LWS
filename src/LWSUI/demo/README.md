@@ -1,5 +1,24 @@
 # LWSUI showcase
 
+## Dedicated autocomplete demo
+
+Build and run `LWSUIAutocompleteDemo` to try TextBox suggestions backed by recent
+searches:
+
+```powershell
+cmake --build build/Windows/ClangCL22-x64 --target LWSUIAutocompleteDemo
+.\build\Windows\ClangCL22-x64\LWSUIAutocompleteDemo.exe
+```
+
+Suggestions match the typed prefix without case sensitivity. Use Up/Down and
+Enter to select or accept a suggestion. The default save mode adds a query when
+Enter commits the TextBox; when a popup is open, Enter first accepts a
+suggestion. The alternate timer mode adds a query after it remains unchanged for
+three seconds. Duplicates move to the front, and the list keeps up to 20 entries.
+Reset history restores the initial in-memory entries and cancels any pending
+history entry. The minimum-character slider starts at 2 and applies changes
+immediately.
+
 `LWSUIDemo` opens a connected workspace and two companion windows. It uses one
 platform context and event loop on Windows and Wayland. Every window starts in
 Light theme; the Theme menus also offer Dark and Warm. All sizes below are logical

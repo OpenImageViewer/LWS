@@ -43,6 +43,23 @@ namespace LWSUI
             return std::max(menuRowHeight,
                 fontSize * (hasDetail ? 2.2f : 1.4f) + 2 * menuPadding);
         }
+        size_t Utf8CodePointCount(std::string_view text)
+        {
+            size_t count = 0;
+            for (const unsigned char byte : text)
+                if ((byte & 0xc0) != 0x80)
+                    ++count;
+            return count;
+        }
+        size_t Utf8ByteOffsetAfterCodePoints(std::string_view text, size_t count)
+        {
+            if (!count) return 0;
+            size_t seen = 0;
+            for (size_t i = 0; i < text.size(); ++i)
+                if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80 && ++seen == count)
+                    return i + 1;
+            return text.size();
+        }
         bool StartsWithAutocompletePrefix(std::string_view value, std::string_view prefix)
         {
             if (prefix.empty()) return true;
@@ -74,6 +91,11 @@ namespace LWSUI
                 return fold(static_cast<unsigned char>(left)) == fold(static_cast<unsigned char>(right));
             });
 #endif
+        }
+        bool SameAutocompleteValue(std::string_view left, std::string_view right)
+        {
+            return left.size() == right.size() && StartsWithAutocompletePrefix(left, right) &&
+                   StartsWithAutocompletePrefix(right, left);
         }
         class TextScrollBar final : public ScrollBar
         {
@@ -287,9 +309,10 @@ namespace LWSUI
         return Replace(std::move(value), TextEditOrigin::Typing, 0, text_.size());
     }
     void TextBox::SetAutocompleteProvider(
-        std::function<std::vector<TextBoxSuggestion>(std::string_view)> provider)
+        std::function<std::vector<TextBoxSuggestion>(std::string_view)> provider, size_t minimumCharacters)
     {
         autocompleteProvider_ = std::move(provider);
+        autocompleteMinimumCharacters_ = minimumCharacters;
         UpdateAutocomplete();
     }
     void TextBox::RefreshAutocomplete() { UpdateAutocomplete(); }
@@ -615,8 +638,12 @@ namespace LWSUI
     }
     void TextBox::UpdateAutocomplete()
     {
+        std::erase_if(autocompleteDemotedSuggestions_, [&](const std::string& suggestion)
+                      { return !StartsWithAutocompletePrefix(suggestion, Text()); });
+        if (autocompleteDemotedSuggestions_.empty())
+            autocompletePriorityOrder_.clear();
         if (mode_ != TextBoxMode::SingleLine || mask_ || dynamicMask_ || readOnly_ || !autocompleteProvider_ ||
-            Text().empty() || caret_ != text_.size() || anchor_ != caret_)
+            Utf8CodePointCount(Text()) < autocompleteMinimumCharacters_ || caret_ != text_.size() || anchor_ != caret_)
         {
             if (autocompletePopup_) CloseAutocomplete();
             else autocompleteCompletion_.clear();
@@ -626,6 +653,32 @@ namespace LWSUI
         autocompleteSuggestions_ = autocompleteProvider_(Text());
         std::erase_if(autocompleteSuggestions_, [](const TextBoxSuggestion& suggestion)
                       { return suggestion.value.empty(); });
+        if (!autocompletePriorityOrder_.empty())
+        {
+            auto priority = [&](std::string_view value)
+            {
+                const auto it = std::find_if(autocompletePriorityOrder_.begin(), autocompletePriorityOrder_.end(),
+                    [&](const std::string& previous) { return SameAutocompleteValue(previous, value); });
+                return it == autocompletePriorityOrder_.end()
+                    ? autocompletePriorityOrder_.size()
+                    : static_cast<size_t>(std::distance(autocompletePriorityOrder_.begin(), it));
+            };
+            std::stable_sort(autocompleteSuggestions_.begin(), autocompleteSuggestions_.end(),
+                [&](const TextBoxSuggestion& left, const TextBoxSuggestion& right)
+                { return priority(left.value) < priority(right.value); });
+        }
+        if (!autocompleteDemotedSuggestions_.empty())
+            std::stable_partition(autocompleteSuggestions_.begin(), autocompleteSuggestions_.end(),
+                [&](const TextBoxSuggestion& suggestion)
+                {
+                    return std::none_of(autocompleteDemotedSuggestions_.begin(), autocompleteDemotedSuggestions_.end(),
+                        [&](const std::string& demoted)
+                        { return SameAutocompleteValue(suggestion.value, demoted); });
+                });
+        autocompletePriorityOrder_.clear();
+        autocompletePriorityOrder_.reserve(autocompleteSuggestions_.size());
+        for (const auto& suggestion : autocompleteSuggestions_)
+            autocompletePriorityOrder_.push_back(suggestion.value);
         autocompleteCompletion_.clear();
         if (autocompleteSuggestions_.empty())
         {
@@ -857,21 +910,27 @@ namespace LWSUI
             Canvas::ClipScope clip(c, b.x + p, b.y + p, textWidth, b.height - 2 * p);
             if (text_.empty() && !focused)
                 c.Text(placeholder_, b.x + p, b.y + p, textWidth, b.height - 2 * p, Style().muted, Font());
-            c.Text(text_, b.x + p - scroll_, b.y + p, textWidth + scroll_, b.height - 2 * p, Foreground(), Font(),
-                   false, spans);
+            const bool showingCompletion = focused && !autocompleteCompletion_.empty() &&
+                StartsWithAutocompletePrefix(autocompleteCompletion_, text_);
+            const std::string_view displayedText = showingCompletion ? std::string_view(autocompleteCompletion_) :
+                                                                        std::string_view(text_);
+            const float displayedWidth = std::max(textWidth,
+                Host()->MeasureText(displayedText, 100000.f, false, Font()).width);
             float caretX = b.x + p + caretX_ - scroll_;
-            if (focused && !autocompleteCompletion_.empty() && autocompleteCompletion_.size() >= text_.size())
+            if (showingCompletion)
             {
-                const auto suffix = std::string_view(autocompleteCompletion_).substr(text_.size());
-                if (!suffix.empty())
-                {
-                    const float width = Host()->MeasureText(suffix, 100000.f, false, Font()).width;
-                    c.Fill(caretX, b.y + p, width, b.height - 2 * p, Style().selection);
-                    c.Text(suffix, caretX, b.y + p, width, b.height - 2 * p,
-                           Style().selectionForeground, Font());
-                    caretX += width;
-                }
+                const size_t prefixBytes = Utf8ByteOffsetAfterCodePoints(
+                    autocompleteCompletion_, Utf8CodePointCount(text_));
+                auto completionSpans = spans;
+                completionSpans.push_back({{prefixBytes, autocompleteCompletion_.size() - prefixBytes},
+                                           Style().muted, LLUtils::Color{uint32_t{0x00000000}}});
+                c.Text(displayedText, b.x + p - scroll_, b.y + p, displayedWidth + scroll_, b.height - 2 * p,
+                       Foreground(), Font(), false, completionSpans);
+                caretX = b.x + p + Host()->MeasureCaret(autocompleteCompletion_, prefixBytes, Font()) - scroll_;
             }
+            else
+                c.Text(text_, b.x + p - scroll_, b.y + p, displayedWidth + scroll_, b.height - 2 * p,
+                       Foreground(), Font(), false, spans);
             if (focused)
                 c.Fill(caretX, b.y + p, Style().borderWidth, b.height - 2 * p, Style().accent);
         }
@@ -894,9 +953,38 @@ namespace LWSUI
         using K = LWS::KeyCode;
         if (e.kind == InputKind::Focus)
             UpdateAutocomplete();
-        if (e.kind == InputKind::KeyDown && e.key == K::Right && !autocompleteCompletion_.empty())
+        if (e.kind == InputKind::KeyDown && (autocompletePopup_ || !autocompleteCompletion_.empty()) &&
+            (e.key == K::Shift || e.key == K::Control || e.key == K::Alt || e.key == K::Win ||
+             e.key == K::LShift || e.key == K::RShift || e.key == K::LControl || e.key == K::RControl ||
+             e.key == K::LAlt || e.key == K::RAlt))
+            return true;
+        if (e.kind == InputKind::KeyDown && e.key == K::Backspace && !e.control && !e.shift && !e.alt &&
+            !autocompleteCompletion_.empty() && caret_ == anchor_)
+        {
+            if (std::none_of(autocompleteDemotedSuggestions_.begin(), autocompleteDemotedSuggestions_.end(),
+                    [&](const std::string& demoted)
+                    { return SameAutocompleteValue(demoted, autocompleteCompletion_); }))
+                autocompleteDemotedSuggestions_.push_back(autocompleteCompletion_);
+        }
+        if (e.kind == InputKind::KeyDown && e.key == K::End && !autocompleteCompletion_.empty())
         {
             AcceptAutocomplete(0);
+            return true;
+        }
+        if (e.kind == InputKind::KeyDown && (e.key == K::Left || e.key == K::Right) &&
+            !autocompleteCompletion_.empty())
+        {
+            const size_t prefixCaret = caret_;
+            AcceptAutocomplete(0);
+            const size_t movedCaret = e.key == K::Left ? PreviousCharacter(text_, prefixCaret)
+                                                        : NextCharacter(text_, prefixCaret);
+            if (e.shift)
+            {
+                SetCaret({text_.size(), false}, false);
+                SetCaret({movedCaret, e.key == K::Left}, true);
+            }
+            else
+                SetCaret({movedCaret, e.key == K::Left}, false);
             return true;
         }
         if (e.kind == InputKind::KeyDown && autocompletePopup_)
