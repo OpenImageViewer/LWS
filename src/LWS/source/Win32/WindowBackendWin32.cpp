@@ -553,7 +553,6 @@ namespace LWS
         fSnappingRole = config.snappingRole;
         fPublishedSnappingState = {fSnappingRole};
         fDisplayState = config.displayState;
-        fVisible = config.visible;
         fLastMousePos = {};
         fPopupPlacement = config.popup;
         updateBackgroundBrush();
@@ -694,7 +693,6 @@ namespace LWS
 
     void WindowBackendWin32::show()
     {
-        fVisible = true;
         if (fHwnd != nullptr)
         {
             ShowWindow(fHwnd, fPopupPlacement.has_value() ? SW_SHOWNOACTIVATE : SW_SHOW);
@@ -703,7 +701,6 @@ namespace LWS
 
     void WindowBackendWin32::hide()
     {
-        fVisible = false;
         if (fHwnd != nullptr)
         {
             ShowWindow(fHwnd, SW_HIDE);
@@ -712,12 +709,18 @@ namespace LWS
 
     bool WindowBackendWin32::getVisible() const
     {
-        return fHwnd != nullptr ? IsWindowVisible(fHwnd) != FALSE : fVisible;
+        return fHwnd != nullptr && IsWindowVisible(fHwnd) != FALSE;
+    }
+
+    bool WindowBackendWin32::hasVisibleStyle() const
+    {
+        // A child retains its own show state while its parent is hidden.
+        return fHwnd != nullptr && (GetWindowLongW(fHwnd, GWL_STYLE) & WS_VISIBLE) != 0;
     }
 
     void WindowBackendWin32::setDisplayState(WindowShowState state)
     {
-        if (state == fDisplayState && fVisible)
+        if (state == fDisplayState && hasVisibleStyle())
             return;
         if (fHwnd == nullptr)
         {
@@ -2505,10 +2508,6 @@ namespace LWS
                 }
                 break;
 
-            case WM_SHOWWINDOW:
-                fVisible = wParam != 0;
-                break;
-
             case WM_GETMINMAXINFO:
                 if (fMinSize.x > 0 || fMinSize.y > 0 || fMaxSize.x > 0 || fMaxSize.y > 0)
                 {
@@ -2581,7 +2580,10 @@ namespace LWS
             return;
         }
 
-        LONG style = static_cast<LONG>(WS_CLIPCHILDREN | WS_CLIPSIBLINGS | (fVisible ? WS_VISIBLE : 0));
+        // Preserve the HWND's visibility when changing its frame. Native style changes
+        // can update WS_VISIBLE without sending WM_SHOWWINDOW.
+        const LONG style = static_cast<LONG>(WS_CLIPCHILDREN | WS_CLIPSIBLINGS |
+                                             (hasVisibleStyle() ? WS_VISIBLE : 0));
         SetWindowLong(fHwnd, GWL_STYLE, style | composeWindowStyles());
         internal::WindowPosHelper::updateFrame(fHwnd);
     }

@@ -724,6 +724,37 @@ TEST_CASE("Maximized show state always requests windowed maximization", "[window
     REQUIRE(window.GetClientAreaMetrics().logical == LWS::LogicalSize{400, 300});
 }
 
+TEST_CASE("Entering fullscreen preserves native Win32 visibility", "[window][fullscreen][win32]")
+{
+    const bool visible = GENERATE(false, true);
+    Context context;
+    LWS::Window window(context.value);
+    REQUIRE(window.Create({.clientSize = {640, 480},
+                           .showState = LWS::WindowShowState::Maximized,
+                           .visible = false}) == LWS::Result::Success);
+    LWS::Window canvas(context.value);
+    REQUIRE(canvas.Create({.parent = &window, .clientSize = {320, 240}, .visible = true}) == LWS::Result::Success);
+    REQUIRE(window.SetVisible(true) == LWS::Result::Success);
+    Pump(context.value);
+    const HWND main = Hwnd(window);
+    REQUIRE(IsZoomed(main));
+
+    // Leave any notification-based visibility cache stale before the fullscreen style rewrite.
+    REQUIRE(window.SetVisible(!visible) == LWS::Result::Success);
+    const auto styleBefore = GetWindowLongW(main, GWL_STYLE);
+    SetWindowLongW(main, GWL_STYLE, visible ? (styleBefore | WS_VISIBLE) : (styleBefore & ~WS_VISIBLE));
+    REQUIRE((IsWindowVisible(main) != FALSE) == visible);
+    REQUIRE(window.SetWindowMode(LWS::WindowMode::Fullscreen) == LWS::Result::Success);
+    Pump(context.value);
+
+    const auto style = GetWindowLongPtrW(main, GWL_STYLE);
+    CAPTURE(style);
+    CHECK(((style & WS_VISIBLE) != 0) == visible);
+    CHECK((style & WS_CLIPCHILDREN) != 0);
+    CHECK((IsWindowVisible(Hwnd(canvas)) != FALSE) == visible);
+    CHECK(GetParent(Hwnd(canvas)) == main);
+}
+
 TEST_CASE("Fullscreen restoration preserves placement after moving between DPI scales",
           "[.][window][fullscreen][win32]")
 {

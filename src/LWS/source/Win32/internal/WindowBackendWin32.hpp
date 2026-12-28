@@ -99,6 +99,7 @@ namespace LWS
         LONG composeWindowStyles() const;
         void applyWindowIcon() const;
         void updateWindowStyles();
+        [[nodiscard]] bool hasVisibleStyle() const;
         void updateBackgroundBrush();
         void dispatchClientAreaSizeChanged(Size framebufferSize);
         [[nodiscard]] Size getWindowSize() const;
@@ -189,7 +190,6 @@ namespace LWS
         WINDOWPLACEMENT fSavedFullScreenPlacement = {};
         Size fSavedWindowedClientSize{};
         bool fRestoringFullScreenPlacement = false;
-        bool fVisible = false;
         bool fAlwaysOnTop = false;
         bool fTransparent = false;
         // Popups are owned top-level windows that never activate; geometry is resolved from the anchor.
